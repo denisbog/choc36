@@ -202,12 +202,41 @@ diode-direction = "col2row";
 
 ---
 
-## 8. PCB status
+## 8. Ground planes / stackup
+
+`tools/gen_pcb.py` starts with:
+
+```python
+GROUND_PLANES = True
+ANTENNA_KEEPOUT = (176.0, 68.0, 187.0, 92.0)
+```
+
+With it enabled:
+
+* the board is **4 layers**, ~1.6 mm:
+  `F.Cu 0.035 | prepreg 0.20 | In1.Cu 0.035 | core 1.065 | In2.Cu 0.035 | prepreg 0.20 | B.Cu 0.035`
+  (+ 2 × 0.01 mm solder mask);
+* **In1.Cu and In2.Cu are filled with GND zones** — 0.25 mm clearance / min
+  width, thermal reliefs. All GND pads are THT (`U1.13`, `J1.2`, `J2.2`), so
+  their barrels tie both planes together;
+* **antenna keepout**: copper pour is forbidden on all four copper layers in
+  `x 176…187, y 68…92` (the **left** end of U1 is the antenna, USB is on the
+  right edge). Tracks/pads are still allowed, only the pour is excluded;
+* zones are filled by the generator (`ZONE_FILLER`). After moving parts in the
+  GUI run **Edit → Fill All Zones (B)**;
+* Gerbers automatically include `In1_Cu` / `In2_Cu`; order **4 layers, 1.6 mm**.
+
+Set `GROUND_PLANES = False` to go back to the 2-layer version.
+
+---
+
+## 9. PCB status
 
 * ERC: **0 violations**.
 * Schematic parity (PCB ↔ schematic): **0 issues**.
 * DRC: no shorts. The board is intentionally **unrouted**, so DRC reports the
-  unrouted ratsnest (`unconnected_items`) — that is what you route.
+  unrouted ratsnest (`unconnected_items`, 92 items; the inner GND planes already
+  tie the GND pads together) — that is what you route.
 * Remaining DRC *warnings* are intrinsic to the reversible hot-swap footprint:
   the F-side (mirrored) socket pads touch the corners of the 3 mm switch-pin
   clearance holes; the same pattern is used by the community

@@ -12,3 +12,7 @@ fp-info-cache
 # Python
 __pycache__/
 *.pyc
+
+# fabricated outputs / reports
+/gerber/
+/report.txt

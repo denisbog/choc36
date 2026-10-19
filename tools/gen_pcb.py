@@ -32,6 +32,72 @@ STOCK = "/usr/share/kicad/footprints"
 
 HOTSWAP = "Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
 
+# 4-layer board with In1.Cu / In2.Cu as GND planes and a copper keepout under
+# the module antenna (the antenna is at the LEFT end of U1, USB is on the right).
+GROUND_PLANES = True
+ANTENNA_KEEPOUT = (176.0, 68.0, 187.0, 92.0)   # x1, y1, x2, y2
+STACKUP_4L = """\t\t(stackup
+\t\t\t(layer "F.SilkS"
+\t\t\t\t(type "Top Silk Screen")
+\t\t\t)
+\t\t\t(layer "F.Paste"
+\t\t\t\t(type "Top Solder Paste")
+\t\t\t)
+\t\t\t(layer "F.Mask"
+\t\t\t\t(type "Top Solder Mask")
+\t\t\t\t(thickness 0.01)
+\t\t\t)
+\t\t\t(layer "F.Cu"
+\t\t\t\t(type "copper")
+\t\t\t\t(thickness 0.035)
+\t\t\t)
+\t\t\t(layer "dielectric 1"
+\t\t\t\t(type "prepreg")
+\t\t\t\t(thickness 0.2)
+\t\t\t\t(material "FR4")
+\t\t\t\t(epsilon_r 4.5)
+\t\t\t\t(loss_tangent 0.02)
+\t\t\t)
+\t\t\t(layer "In1.Cu"
+\t\t\t\t(type "copper")
+\t\t\t\t(thickness 0.035)
+\t\t\t)
+\t\t\t(layer "dielectric 2"
+\t\t\t\t(type "core")
+\t\t\t\t(thickness 1.065)
+\t\t\t\t(material "FR4")
+\t\t\t\t(epsilon_r 4.5)
+\t\t\t\t(loss_tangent 0.02)
+\t\t\t)
+\t\t\t(layer "In2.Cu"
+\t\t\t\t(type "copper")
+\t\t\t\t(thickness 0.035)
+\t\t\t)
+\t\t\t(layer "dielectric 3"
+\t\t\t\t(type "prepreg")
+\t\t\t\t(thickness 0.2)
+\t\t\t\t(material "FR4")
+\t\t\t\t(epsilon_r 4.5)
+\t\t\t\t(loss_tangent 0.02)
+\t\t\t)
+\t\t\t(layer "B.Cu"
+\t\t\t\t(type "copper")
+\t\t\t\t(thickness 0.035)
+\t\t\t)
+\t\t\t(layer "B.Mask"
+\t\t\t\t(type "Bottom Solder Mask")
+\t\t\t\t(thickness 0.01)
+\t\t\t)
+\t\t\t(layer "B.Paste"
+\t\t\t\t(type "Bottom Solder Paste")
+\t\t\t)
+\t\t\t(layer "B.SilkS"
+\t\t\t\t(type "Bottom Silk Screen")
+\t\t\t)
+\t\t\t(copper_finish "None")
+\t\t\t(dielectric_constraints no)
+\t\t)"""
+
 # ref: (x, y, rotation, matrix column, matrix row)  -- original coordinates
 KEYS = {
     "K01": (92, 70, 0, 0, 0), "K02": (110, 58, 0, 1, 0),
@@ -82,6 +148,8 @@ def net_name(n):
 board = pcbnew.LoadBoard(BASE)
 if board is None:
     sys.exit("cannot load %s" % BASE)
+if GROUND_PLANES:
+    board.SetCopperLayerCount(4)
 
 _keep = []                       # pcbnew SWIG needs the removed objects alive
 _fps = list(board.GetFootprints())
@@ -249,6 +317,47 @@ tb.SetComment(0, "MINI nRF52840, BLE split, no cable between halves")
 tb.SetComment(1, "18 keys, 4x5 matrix, hot-swap sockets + 1N4148W SMD on B side")
 tb.SetComment(2, "Outline and key positions from the original start_source board")
 
+# ------------------------------------------------------------------ ground planes
+if GROUND_PLANES:
+    bb = board.GetBoardEdgesBoundingBox()
+    x0 = pcbnew.ToMM(bb.GetLeft()) + 0.5
+    x1 = pcbnew.ToMM(bb.GetRight()) - 0.5
+    y0 = pcbnew.ToMM(bb.GetTop()) + 0.5
+    y1 = pcbnew.ToMM(bb.GetBottom()) - 0.5
+    gnd = netobj["GND"]
+    for layer in (pcbnew.In1_Cu, pcbnew.In2_Cu):
+        z = pcbnew.ZONE(board)
+        z.SetLayer(layer)
+        z.SetNet(gnd)
+        z.SetLocalClearance(mm(0.25))
+        z.SetMinThickness(mm(0.25))
+        z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+        o = z.Outline()
+        o.NewOutline()
+        for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            o.Append(mm(px), mm(py))
+        board.Add(z)
+    # no copper pour under the module antenna (tracks/pads still allowed)
+    ko = pcbnew.ZONE(board)
+    ko.SetIsRuleArea(True)
+    ko.SetDoNotAllowZoneFills(True)
+    ko.SetDoNotAllowTracks(False)
+    ko.SetDoNotAllowVias(False)
+    ko.SetDoNotAllowPads(False)
+    ls = pcbnew.LSET()
+    for l in (pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu):
+        ls.AddLayer(l)
+    ko.SetLayerSet(ls)
+    o = ko.Outline()
+    o.NewOutline()
+    ax0, ay0, ax1, ay1 = ANTENNA_KEEPOUT
+    for px, py in ((ax0, ay0), (ax1, ay0), (ax1, ay1), (ax0, ay1)):
+        o.Append(mm(px), mm(py))
+    board.Add(ko)
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    print("filled GND zones on In1.Cu / In2.Cu, antenna keepout",
+          ANTENNA_KEEPOUT)
+
 board.BuildConnectivity()
 pcbnew.SaveBoard(OUT, board)
 print("saved", OUT, len(board.GetFootprints()), "footprints",
@@ -258,6 +367,16 @@ print("saved", OUT, len(board.GetFootprints()), "footprints",
 # put the intended rules back and demote the violations that are intrinsic to
 # the reversible hot-swap footprint (see docs/README.md §8).
 import json
+import re
+
+if GROUND_PLANES:
+    # pcbnew does not rebuild the physical stackup when the layer count
+    # changes, so write the 4-layer 1.6 mm stackup explicitly.
+    txt = open(OUT).read()
+    txt = re.sub(r"\t\t\(stackup\n.*?\n\t\t\)", STACKUP_4L, txt,
+                 count=1, flags=re.S)
+    open(OUT, "w").write(txt)
+
 pro = os.path.join(PRJ, "keyboard_pcb.kicad_pro")
 d = json.load(open(pro))
 ds = d["board"]["design_settings"]
