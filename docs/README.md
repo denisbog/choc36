@@ -106,8 +106,16 @@ sits under the terminal — add a little extra solder with the iron.
 
 The **controller stays on the up side in both builds**: the 2×7 header holes
 are plated through and the pin functions do not change when the module is
-plugged in from the other face. The footprint now carries the D0…D10 / 3V3 /
-GND / 5V labels and the body outline on **both** silkscreens.
+plugged in from the other face. The footprint carries the D0…D10 / 3V3 /
+GND / 5V and USB / ANTENNA labels on **both** silkscreens, at the real pad
+positions (the back labels are mirrored text, not mirrored positions).
+
+The antenna is at the **left end** of U1 (x ≈ 181.5), 21 mm from the right
+board edge, and it stays there in both builds. Do **not** rotate the module
+180°: that would put the antenna at the right edge and swap the pin nets.
+A second set of holes cannot encode that rotation — the 2×7 grid maps onto
+itself under a 180° turn, so the "new" holes would coincide with the old ones.
+Rotated mounting would need jumper-selected nets, not extra holes.
 
 If you would rather make two *different* boards (a dedicated left and a
 dedicated right), mirror the finished left half in KiCad (`Select all` →
