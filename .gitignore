@@ -1,0 +1,14 @@
+# KiCad local history / autosave
+.history/
+*-backups/
+fp-info-cache
+
+# editor / lock state
+*.kicad_prl
+~*.lck
+*.lck
+*.bak
+
+# Python
+__pycache__/
+*.pyc

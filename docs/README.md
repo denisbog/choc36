@@ -1,0 +1,228 @@
+# Split Choc keyboard — MINI nRF52840, BLE, reversible half
+
+This is a **restart from `start_source/`** (the original RP2040 / TRRS board).
+The outline and **all 18 key positions are unchanged**; only the electronics
+were replaced.
+
+```
+keyboard_pcb.kicad_sch   schematic blueprint (ONE half, ERC clean)
+keyboard_pcb.kicad_pcb   PCB blueprint (ONE half, placed, NOT routed)
+keyboard_pcb.kicad_pro   project settings / net classes / DRC severities
+keyboard_parts.kicad_sym project symbols (KEYSW, MINI_nRF52840)
+keyboard_parts.pretty/   project footprints
+docs/README.md           this file
+docs/schematic.pdf       printable schematic
+tools/gen_lib.py         writes the project symbol lib + socket footprint
+tools/gen_sch.py         writes the schematic
+tools/gen_pcb.py         writes the PCB placement
+start_source/            pristine original files (do not edit)
+backup/rework1/          the previous (RP2040→nRF52, THT switch) attempt
+```
+
+The **right half is the same PCB flipped over** — see §3. Order two boards.
+
+---
+
+## 1. What changed from `start_source`
+
+| original | now |
+|---|---|
+| RP2040 Pico | **MINI nRF52840** (18×21 mm, XIAO 2×7 pinout), 2×7 THT headers |
+| directly wired keys, no diodes | **4×5 matrix, one 1N4148W SMD per key, COL2ROW** |
+| Kailh Choc switch soldered into THT pads | **Kailh low-profile hot-swap socket** on the back, switch snaps in from the front |
+| TRRS cable between halves | **BLE split** — no cable, the module's own USB-C is used for charging and flashing only |
+| no battery | JST-PH 1S LiPo + slide switch + two solder pads |
+| 21 key symbols, 18 footprints | **18 keys**, schematic and PCB agree |
+
+---
+
+## 2. Electrical design (one half)
+
+* 18 keys: 3 rows × 5 columns + 3 thumbs (K01…K05 / K11…K15 / K21…K25 /
+  K30…K32), 4×5 matrix, **COL2ROW** (anode at the switch, cathode to the row).
+* Controller **U1 = MINI nRF52840**.
+
+| U1 pad | XIAO name | nRF pin | net |
+|---:|---|---|---|
+| 1 | D0 | P0.02 | COL0 |
+| 2 | D1 | P0.03 | COL1 |
+| 3 | D2 | P0.28 | COL2 (K30) |
+| 4 | D3 | P0.29 | COL3 (K31) |
+| 5 | D4 | P0.04 | COL4 (K32) |
+| 6 | D5 | P0.05 | unused (NC) |
+| 7 | D6 | P1.11 | unused (NC) |
+| 8 | D7 | P1.12 | ROW0 |
+| 9 | D8 | P1.13 | ROW1 |
+| 10 | D9 | P1.14 | ROW2 |
+| 11 | D10 | P1.15 | ROW3 (thumbs) |
+| 12 | 3V3 | — | NC |
+| 13 | GND | — | GND |
+| 14 | 5V | — | NC |
+
+Power: `J1` JST-PH → `SW1` slide switch → `J2` solder pads → two wires to the
+module's **B+ / B−** pads. The XIAO footprint does not bring the battery out to
+the headers, so a short wire is required.
+
+### Schematic blueprint
+
+The schematic is deliberately drawn as a **blueprint**: every symbol pin leaves
+on a 5.08 mm stub that ends in a net label (`COL0…`, `ROW0…`, `BAT_P`,
+`BAT_SW`, `GND`). Nothing depends on a long wire, so you can drag symbols
+around and re-wire as you like. `kicad-cli sch erc` reports **0 violations**.
+
+---
+
+## 3. A side / B side and reversibility
+
+```
+A side (F.Cu) : 18 Choc switch bodies + MINI nRF52840 (headers/module)
+B side (B.Cu) : 18 hot-swap sockets, 18 diodes, JST, slide switch,
+                battery pads
+```
+
+The key footprint
+`keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350`
+contains **no plated switch pads** — the switch pins pass through clearance
+holes into the socket. It has:
+
+* the reversible PG1350 hole pattern (the switch can be mirrored front/back),
+* socket **SMD pads on B.Cu** (what you populate for the left half),
+* the x-mirrored socket **SMD pads on F.Cu** (what you populate when the same
+  board is flipped and used as the right half).
+
+So **one PCB serves both hands**:
+
+1. Left half: switches + controller on the A side, sockets + diodes + power
+   parts on B.
+2. Right half: take an identical PCB, flip it over, and populate the other
+   face. The key pattern is automatically the mirror image. The socket pads
+   already exist on that face.
+
+The **diode footprint is 1N4148W (SOD-123 / 1206 pads) with a small plated
+through pad at each terminal** (`keyboard_parts:D_1N4148W_SMD`), so both copper
+sides are electrically connected by the plated barrel. The diode is soldered on
+whichever face ends up underneath; no extra vias are needed. The 0.4 mm hole
+sits under the terminal — add a little extra solder with the iron.
+
+The **controller stays on the up side in both builds**: the 2×7 header holes
+are plated through and the pin functions do not change when the module is
+plugged in from the other face. The footprint now carries the D0…D10 / 3V3 /
+GND / 5V labels and the body outline on **both** silkscreens.
+
+If you would rather make two *different* boards (a dedicated left and a
+dedicated right), mirror the finished left half in KiCad (`Select all` →
+`Flip` is not enough for tracks; use the PCB editor's mirror/duplicate at the
+end). The single-board flip above is the cheaper route.
+
+---
+
+## 4. Key positions (original, unchanged)
+
+| key | x | y | rot | matrix |
+|---|---:|---:|---:|---|
+| K01 | 92 | 70 | 0 | C0 R0 |
+| K02 | 110 | 58 | 0 | C1 R0 |
+| K03 | 128 | 53 | 0 | C2 R0 |
+| K04 | 146 | 58 | 0 | C3 R0 |
+| K05 | 164 | 60 | 0 | C4 R0 |
+| K11 | 92 | 87 | 0 | C0 R1 |
+| K12 | 110 | 75 | 0 | C1 R1 |
+| K13 | 128 | 70 | 0 | C2 R1 |
+| K14 | 146 | 75 | 0 | C3 R1 |
+| K15 | 164 | 77 | 0 | C4 R1 |
+| K21 | 92 | 104 | 0 | C0 R2 |
+| K22 | 110 | 92 | 0 | C1 R2 |
+| K23 | 128 | 87 | 0 | C2 R2 |
+| K24 | 146 | 92 | 0 | C3 R2 |
+| K25 | 164 | 94 | 0 | C4 R2 |
+| K30 | 141 | 113 | 5 | C2 R3 |
+| K31 | 163 | 114 | -10 | C3 R3 |
+| K32 | 184 | 121 | -25 | C4 R3 |
+
+Diodes sit on B, 7.8 mm above each key center (clear of all socket pads).
+Mounting holes: 7, at the original positions except the one that used to be at
+(101, 78.5) — it landed on a hot-swap pad, so it was moved to (101, 84.5).
+
+---
+
+## 5. BOM per half
+
+| qty | part | notes |
+|---:|---|---|
+| 1 | MINI nRF52840 (XIAO 2×7 pinout) | module, socketed |
+| 1 | 2×7 female header, 2.54 mm | solder on the up side of the PCB |
+| 18 | Kailh **Choc PG1350 / low-profile MX** switch | snaps into the socket |
+| 18 | **Kailh Low Profile 1350 hot-swap socket** | SMD, soldered on B |
+| 18 | **1N4148W, SOD-123 SMD** (a 1206 part also fits the pads) | soldered on B (or F for the flipped half) |
+| 1 | JST-PH 2.0 mm 2-pin, THT | battery |
+| 1 | slide switch C&K OS102011MS2Q (or SS12D00) | power |
+| 1 | 1S LiPo 3.7 V (301230…110 mAh) | with JST-PH plug |
+| 2 | wires | J2 → module B+ / B− |
+| – | M2 screws/standoffs | 2.2 mm holes |
+
+Order **2 PCBs** for the two halves.
+
+---
+
+## 6. Firmware (ZMK)
+
+* Board: the XIAO nRF52840-compatible board matching your clone's bootloader
+  (`seeed_xiao_nrf52840` is the usual choice).
+* Shield matrix:
+
+```c
+col-gpios = <&gpio0 2>, <&gpio0 3>, <&gpio0 28>, <&gpio0 29>, <&gpio0 4>;
+row-gpios = <&gpio1 12>, <&gpio1 13>, <&gpio1 14>, <&gpio1 15>;
+diode-direction = "col2row";
+```
+
+* Split: `CONFIG_ZMK_SPLIT=y`, `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` on the
+  central half. **BLE only** — do not configure a wired split.
+* Key map: rows 0–2 are the finger rows, row 3 is the thumb row (columns 2, 3,
+  4).
+
+---
+
+## 7. Assembly
+
+1. Solder the 18 hot-swap sockets on the **B side** (same pads that are visible
+   from B; the F-side pads stay empty for the left build).
+2. Solder the 18 SMD diodes on the **B side**, band = cathode = row side
+   (SOD-123, or a 1206 part — the pads accept both). The pads are plated
+   through, so the same pads work when the board is flipped.
+3. Solder J1 (JST), SW1 (slide switch), J2 (battery pads) on B.
+4. Solder the 2×7 female header on the **A side** and plug in the module
+   (or solder the module directly). The module stays on the up side in both
+   builds — the plated 2×7 holes work from either face.
+5. Wire `J2.1 → U1 B+`, `J2.2 → U1 B−`. **Measure the module's battery pads
+   first** — some batches have the B+/B− silkscreen swapped.
+6. Snap the switches into the sockets from the A side.
+7. For the right half repeat on a second PCB, mirroring your build: switches
+   on the face that ends up on top, sockets/diodes/power on the underside.
+
+---
+
+## 8. PCB status
+
+* ERC: **0 violations**.
+* Schematic parity (PCB ↔ schematic): **0 issues**.
+* DRC: no shorts. The board is intentionally **unrouted**, so DRC reports the
+  unrouted ratsnest (`unconnected_items`) — that is what you route.
+* Remaining DRC *warnings* are intrinsic to the reversible hot-swap footprint:
+  the F-side (mirrored) socket pads touch the corners of the 3 mm switch-pin
+  clearance holes; the same pattern is used by the community
+  `Kailh_socket_PG1350_reversible` footprint. They are fabrication-safe
+  (the 3 mm holes are non-plated) and were demoted to warnings in the project
+  settings so that real routing errors stay visible as errors.
+* The remaining silk/courtyard warnings come from the diodes sitting close to
+  the switch footprint (they are on B, under the key flange) — move them a
+  little if you prefer a tidier silkscreen.
+
+Regenerate after changing placement:
+
+```sh
+python3 tools/gen_sch.py     # schematic
+python3 tools/gen_pcb.py     # PCB placement (keeps the original outline)
+kicad-cli sch erc keyboard_pcb.kicad_sch
+kicad-cli pcb drc keyboard_pcb.kicad_pcb
+```

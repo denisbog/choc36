@@ -1,0 +1,5536 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01")
+	(paper "A4")
+	(title_block
+		(title "Split ergonomic Choc keyboard - one reversible half")
+		(rev "rev3.0")
+		(comment 1 "Controller: MINI nRF52840 (18x21 mm, XIAO 2x7 pinout), BLE split")
+		(comment 2 "18 keys: 3x5 + 3 thumbs, 4x5 matrix, COL2ROW 1N4148W (SOD-123)")
+		(comment 3 "A side: switches + U1. B side: hot-swap sockets + diodes + power.")
+		(comment 4 "Right half = mirrored left half (or flip the same PCB).")
+	)
+	(lib_symbols
+		(symbol "Connector_Generic:Conn_01x02"
+				(pin_names
+					(offset 1.016)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "J"
+					(at 0 2.54 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "Conn_01x02"
+					(at 0 -5.08 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "connector"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_fp_filters" "Connector*:*_1x??_*"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "Conn_01x02_1_1"
+					(rectangle
+						(start -1.27 1.27)
+						(end 1.27 -3.81)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type background)
+						)
+					)
+					(rectangle
+						(start -1.27 0.127)
+						(end 0 -0.127)
+						(stroke
+							(width 0.1524)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(rectangle
+						(start -1.27 -2.413)
+						(end 0 -2.667)
+						(stroke
+							(width 0.1524)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(pin passive line
+						(at -5.08 0 0)
+						(length 3.81)
+						(name "Pin_1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+					(pin passive line
+						(at -5.08 -2.54 0)
+						(length 3.81)
+						(name "Pin_2"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "2"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "Device:D"
+				(pin_numbers
+					(hide yes)
+				)
+				(pin_names
+					(offset 1.016)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "D"
+					(at 0 2.54 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "D"
+					(at 0 -2.54 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Diode"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Sim.Device" "D"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Sim.Pins" "1=K 2=A"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "diode"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_fp_filters" "TO-???* *_Diode_* *SingleDiode* D_*"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "D_0_1"
+					(polyline
+						(pts
+							(xy -1.27 1.27) (xy -1.27 -1.27)
+						)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy 1.27 1.27) (xy 1.27 -1.27) (xy -1.27 0) (xy 1.27 1.27)
+						)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy 1.27 0) (xy -1.27 0)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+				)
+				(symbol "D_1_1"
+					(pin passive line
+						(at -3.81 0 0)
+						(length 2.54)
+						(name "K"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+					(pin passive line
+						(at 3.81 0 180)
+						(length 2.54)
+						(name "A"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "2"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "Switch:SW_SPDT"
+				(pin_names
+					(offset 0)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "SW"
+					(at 0 5.08 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "SW_SPDT"
+					(at 0 -5.08 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 -7.62 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Switch, single pole double throw"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "switch single-pole double-throw spdt ON-ON"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "SW_SPDT_0_1"
+					(circle
+						(center -2.032 0)
+						(radius 0.4572)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy -1.651 0.254) (xy 1.651 2.286)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(circle
+						(center 2.032 2.54)
+						(radius 0.4572)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(circle
+						(center 2.032 -2.54)
+						(radius 0.4572)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+				)
+				(symbol "SW_SPDT_1_1"
+					(rectangle
+						(start -3.175 3.81)
+						(end 3.175 -3.81)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type background)
+						)
+					)
+					(pin passive line
+						(at 5.08 2.54 180)
+						(length 2.54)
+						(name "A"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+					(pin passive line
+						(at -5.08 0 0)
+						(length 2.54)
+						(name "B"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "2"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+					(pin passive line
+						(at 5.08 -2.54 180)
+						(length 2.54)
+						(name "C"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "3"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "keyboard_parts:KEYSW"
+											(pin_names
+												(offset 0)
+											)
+											(exclude_from_sim no)
+											(in_bom yes)
+											(on_board yes)
+											(in_pos_files yes)
+											(duplicate_pin_numbers_are_jumpers no)
+											(property "Reference" "K"
+												(at 0 2.54 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Value" "KEYSW"
+												(at 0 -2.54 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Datasheet" ""
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Description" "Kailh Choc PG1350 / low-profile MX switch, hot-swap socket on the opposite PCB side"
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(symbol "KEYSW_0_1"
+												(circle
+													(center -1.27 0)
+													(radius 0.508)
+													(stroke
+														(width 0.1524)
+														(type default)
+													)
+													(fill
+														(type none)
+													)
+												)
+												(circle
+													(center 1.27 0)
+													(radius 0.508)
+													(stroke
+														(width 0.1524)
+														(type default)
+													)
+													(fill
+														(type none)
+													)
+												)
+												(polyline
+													(pts
+														(xy -0.889 0.889) (xy 1.651 2.286)
+													)
+													(stroke
+														(width 0.1524)
+														(type default)
+													)
+													(fill
+														(type none)
+													)
+												)
+											)
+											(symbol "KEYSW_1_1"
+												(pin passive line
+													(at 3.81 0 180)
+													(length 2.54)
+													(name "")
+													(number "1"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin passive line
+													(at -3.81 0 0)
+													(length 2.54)
+													(name "")
+													(number "2"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+											)
+											(embedded_fonts no)
+										)
+		(symbol "keyboard_parts:MINI_nRF52840"
+											(pin_names
+												(offset 1.016)
+											)
+											(exclude_from_sim no)
+											(in_bom yes)
+											(on_board yes)
+											(in_pos_files yes)
+											(duplicate_pin_numbers_are_jumpers no)
+											(property "Reference" "U"
+												(at 0 13.97 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Value" "MINI_nRF52840"
+												(at 0 -13.97 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Footprint" "keyboard_parts:MINI_nRF52840"
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Datasheet" "https://wiki.seeedstudio.com/XIAO_BLE/"
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(property "Description" "MINI nRF52840 development board, BT5.0, 18x21mm, XIAO pinout"
+												(at 0 0 0)
+												(show_name no)
+												(do_not_autoplace no)
+												(hide yes)
+												(effects
+													(font
+														(size 1.27 1.27)
+													)
+												)
+											)
+											(symbol "MINI_nRF52840_0_1"
+												(rectangle
+													(start -8.89 11.43)
+													(end 8.89 -11.43)
+													(stroke
+														(width 0.254)
+														(type default)
+													)
+													(fill
+														(type background)
+													)
+												)
+											)
+											(symbol "MINI_nRF52840_1_1"
+												(pin bidirectional line
+													(at -12.7 7.62 0)
+													(length 3.81)
+													(name "D0"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "1"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 5.08 0)
+													(length 3.81)
+													(name "D1"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "2"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 2.54 0)
+													(length 3.81)
+													(name "D2"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "3"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 0 0)
+													(length 3.81)
+													(name "D3"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "4"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 -2.54 0)
+													(length 3.81)
+													(name "D4"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "5"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 -5.08 0)
+													(length 3.81)
+													(name "D5"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "6"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at -12.7 -7.62 0)
+													(length 3.81)
+													(name "D6"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "7"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at 12.7 7.62 180)
+													(length 3.81)
+													(name "D7"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "8"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at 12.7 5.08 180)
+													(length 3.81)
+													(name "D8"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "9"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at 12.7 2.54 180)
+													(length 3.81)
+													(name "D9"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "10"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin bidirectional line
+													(at 12.7 0 180)
+													(length 3.81)
+													(name "D10"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "11"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin passive line
+													(at 12.7 -2.54 180)
+													(length 3.81)
+													(name "3V3"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "12"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin power_in line
+													(at 12.7 -5.08 180)
+													(length 3.81)
+													(name "GND"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "13"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+												(pin passive line
+													(at 12.7 -7.62 180)
+													(length 3.81)
+													(name "5V"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+													(number "14"
+														(effects
+															(font
+																(size 1.27 1.27)
+															)
+														)
+													)
+												)
+											)
+											(embedded_fonts no)
+										)
+		(symbol "power:GND"
+				(power global)
+				(pin_numbers
+					(hide yes)
+				)
+				(pin_names
+					(offset 0)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "#PWR"
+					(at 0 -6.35 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "GND"
+					(at 0 -3.81 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "global power"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "GND_0_1"
+					(polyline
+						(pts
+							(xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+				)
+				(symbol "GND_1_1"
+					(pin power_in line
+						(at 0 0 270)
+						(length 0)
+						(name ""
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "power:PWR_FLAG"
+				(power global)
+				(pin_numbers
+					(hide yes)
+				)
+				(pin_names
+					(offset 0)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "#FLG"
+					(at 0 1.905 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "PWR_FLAG"
+					(at 0 3.81 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Special symbol for telling ERC where power comes from"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "flag power"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "PWR_FLAG_0_0"
+					(pin power_out line
+						(at 0 0 90)
+						(length 0)
+						(name ""
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(symbol "PWR_FLAG_0_1"
+					(polyline
+						(pts
+							(xy 0 0) (xy 0 1.27) (xy -1.016 1.905) (xy 0 2.54) (xy 1.016 1.905) (xy 0 1.27)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 39.37 60.96 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "887753e6-ddc7-534f-96a8-811eb2016628")
+		(property "Reference" "K01"
+			(at 39.37 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 39.37 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 39.37 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 39.37 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "6d14de81-b6c9-5e6f-b682-1c39f2d5bf60")
+		)
+		(pin "2"
+			(uuid "60f6d897-11b2-597d-bf67-9b0d0e5aa08a")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K01")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 35.56 60.96) (xy 30.48 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "62b88970-4368-5388-b6e1-ac8d146e6425")
+	)
+	(label "COL0"
+		(at 30.48 60.96 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e6fd4942-3fa7-5ccc-beb6-f1142137ae83")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 46.99 60.96 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "f97a8393-7f3a-5406-80c4-3b57de3cc684")
+		(property "Reference" "D01"
+			(at 46.99 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 46.99 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 46.99 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 46.99 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "7f185518-300c-57f1-8af8-8cdcab8ad661")
+		)
+		(pin "2"
+			(uuid "2093906b-a07a-51e4-bf98-ba4777172c81")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D01")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 50.8 60.96) (xy 50.8 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3d93f98d-b1cb-51ca-adc1-08b79c093dd1")
+	)
+	(label "ROW0"
+		(at 50.8 66.04 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "953bb610-37f6-51ee-9bcb-3a1a6fc1f4cc")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 67.31 60.96 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "6ba50dd9-9895-57cf-a9fe-d7a24cd9a2f9")
+		(property "Reference" "K02"
+			(at 67.31 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 67.31 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 67.31 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 67.31 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "017ad508-849d-54d7-a432-7a0540bcf2d8")
+		)
+		(pin "2"
+			(uuid "103ae9bf-cc66-5bc4-9179-8cb3a1a9234f")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K02")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 63.5 60.96) (xy 58.42 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "bc957909-4d04-5d97-9e72-d6e22e5cbed8")
+	)
+	(label "COL1"
+		(at 58.42 60.96 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "506ee4f2-072c-5456-8594-2f3a29e8243a")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 74.93 60.96 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "ff1aca6c-05ab-5d3c-8524-6d11d590f7d2")
+		(property "Reference" "D02"
+			(at 74.93 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 74.93 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 74.93 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 74.93 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "ca219933-eba8-545f-be7f-d92a8f70d644")
+		)
+		(pin "2"
+			(uuid "5501b5b6-3a09-5e6c-9296-63b33b54b258")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D02")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 78.74 60.96) (xy 78.74 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0e93cfac-70c7-54d8-9e34-559d30fc5390")
+	)
+	(label "ROW0"
+		(at 78.74 66.04 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "08af01f9-0b5a-53e3-b69b-4ef9cb6b87c6")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 95.25 60.96 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "8630b7e7-3bc6-52b5-9f03-9e9e81cea628")
+		(property "Reference" "K03"
+			(at 95.25 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 95.25 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 95.25 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 95.25 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "dd5961b6-55e4-5bf8-a2c3-3159413bbaf2")
+		)
+		(pin "2"
+			(uuid "25960254-b343-5d24-aee3-ee3ea0d4fd33")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K03")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 91.44 60.96) (xy 86.36 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "29f9498b-a1f4-5594-9a53-aa6017fbf914")
+	)
+	(label "COL2"
+		(at 86.36 60.96 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e35471b0-00b5-553c-959c-1edf1b84ce57")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 102.87 60.96 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "63e359d7-4b74-5457-8633-928d71811fec")
+		(property "Reference" "D03"
+			(at 102.87 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 102.87 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 102.87 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 102.87 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e1a0be8a-603b-5be0-bc99-2ddc760054df")
+		)
+		(pin "2"
+			(uuid "b9de9c73-9690-50f0-86dd-246b788d514f")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D03")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 106.68 60.96) (xy 106.68 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "14fbbcc5-24be-5221-88c0-4ee4474aeace")
+	)
+	(label "ROW0"
+		(at 106.68 66.04 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "a464637e-07cf-57eb-84ae-fa605df8bd68")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 123.19 60.96 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "8707fa2a-a2d8-57e3-a782-9428063c6b5a")
+		(property "Reference" "K04"
+			(at 123.19 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 123.19 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 123.19 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 123.19 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2d0a3db9-3dac-5136-9bf2-3812bb913176")
+		)
+		(pin "2"
+			(uuid "be04ab50-4bb1-5632-8bc5-13acd4420d46")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K04")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 119.38 60.96) (xy 114.3 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "529674dc-8184-5430-8090-3baa1da6219c")
+	)
+	(label "COL3"
+		(at 114.3 60.96 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "7bc8e8c6-2410-580c-a6c4-0827c27295c5")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 130.81 60.96 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "1b9c0f7a-ccaa-5787-8cb2-dfb0b410ed82")
+		(property "Reference" "D04"
+			(at 130.81 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 130.81 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 130.81 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 130.81 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "861bb1b3-0985-5292-9259-b499c3c6c77e")
+		)
+		(pin "2"
+			(uuid "3137c26e-32ac-51d0-8dec-1a08485dc0f1")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D04")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 134.62 60.96) (xy 134.62 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c1e853f9-3c98-5894-a360-98ad4864807c")
+	)
+	(label "ROW0"
+		(at 134.62 66.04 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "4ad8e1ae-4394-53ad-95b3-1d58e93d1816")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 151.13 60.96 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "adabdd54-776d-5335-86df-d09cf7b49dd0")
+		(property "Reference" "K05"
+			(at 151.13 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 151.13 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 151.13 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 151.13 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "980076a7-8174-5ebe-adfd-c88904551ff4")
+		)
+		(pin "2"
+			(uuid "38644006-38fe-5caf-911b-594f7be78f7b")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K05")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 147.32 60.96) (xy 142.24 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "a1f6911f-bd17-50ad-a525-36c22ab35e28")
+	)
+	(label "COL4"
+		(at 142.24 60.96 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "922bd9ae-332b-56c8-a003-745cf3644201")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 158.75 60.96 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "5b91eba7-ead9-5cf7-84b2-101b0e3eefa7")
+		(property "Reference" "D05"
+			(at 158.75 58.42 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 158.75 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 158.75 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 158.75 60.96 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "0564c46e-d2dd-5989-aaf7-aaf94836a597")
+		)
+		(pin "2"
+			(uuid "76f1a8e4-cc4e-5600-92de-479cfd582dd8")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D05")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 162.56 60.96) (xy 162.56 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f45bdc76-aa22-5b39-9480-3745a0667c12")
+	)
+	(label "ROW0"
+		(at 162.56 66.04 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "c0658e8b-1939-5fe9-ab1a-5be1e8129058")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 39.37 86.36 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "0947f270-9ca8-5188-8221-68703170b62c")
+		(property "Reference" "K11"
+			(at 39.37 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 39.37 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 39.37 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 39.37 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "bde6eb52-2608-5bc6-9a7d-954ed8bbd000")
+		)
+		(pin "2"
+			(uuid "67d81af8-8b75-5280-a0a7-7faf16cd913b")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K11")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 35.56 86.36) (xy 30.48 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f21afabd-5e47-5b0e-b86b-a9b7caf0823c")
+	)
+	(label "COL0"
+		(at 30.48 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "26ca8555-d223-5e49-bccf-ef103cab35a3")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 46.99 86.36 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "b9c4964a-c889-5cb7-91f5-5ddf2618f01b")
+		(property "Reference" "D11"
+			(at 46.99 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 46.99 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 46.99 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 46.99 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "587bdb6a-74eb-57db-9e39-899a2b3524cf")
+		)
+		(pin "2"
+			(uuid "36863e1d-2239-52e3-a542-4b48c9a9c0de")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D11")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 50.8 86.36) (xy 50.8 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "4b8231f0-1cbf-50a8-9e92-1ae941823d64")
+	)
+	(label "ROW1"
+		(at 50.8 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "ec05403e-a000-5f0a-834a-f8f4f73c3c90")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 67.31 86.36 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "00d2bd74-ec15-50ef-bcb4-aeb783e2ae0e")
+		(property "Reference" "K12"
+			(at 67.31 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 67.31 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 67.31 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 67.31 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "093282c8-d672-51a9-b077-2b17972977ce")
+		)
+		(pin "2"
+			(uuid "e923043b-1d58-58fb-9696-9da6ec9bd3ae")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K12")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 63.5 86.36) (xy 58.42 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c1f91a12-7a60-5226-88c8-16a269ab6b24")
+	)
+	(label "COL1"
+		(at 58.42 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "3c2d5f82-f221-5d4a-9441-052bdd1772db")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 74.93 86.36 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "bfef42d7-d626-5311-9b06-97ade2fdfe41")
+		(property "Reference" "D12"
+			(at 74.93 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 74.93 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 74.93 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 74.93 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "44a4dbe1-5664-5670-92c4-1e51642e2509")
+		)
+		(pin "2"
+			(uuid "8123876d-e158-5e1c-8b1f-3506fa7ab842")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D12")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 78.74 86.36) (xy 78.74 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c0a397bd-cc76-5010-8a11-63e13f325ec4")
+	)
+	(label "ROW1"
+		(at 78.74 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "be690b15-7bca-51d5-a083-26c05b1c04db")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 95.25 86.36 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "c1eae5ed-5932-56b4-a6a8-abc79166c127")
+		(property "Reference" "K13"
+			(at 95.25 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 95.25 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 95.25 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 95.25 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "bfeab8fd-9fc4-578f-91ac-a3341f1ce7ef")
+		)
+		(pin "2"
+			(uuid "e3c4e941-3349-52e7-904a-706eac4435fa")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K13")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 91.44 86.36) (xy 86.36 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "473016e7-9fe6-57cc-92eb-5ab7868f8e36")
+	)
+	(label "COL2"
+		(at 86.36 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "f8188f0d-6882-5380-92c5-d7664fafa1ca")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 102.87 86.36 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "c4999cfb-eb8f-552f-b907-b233c900863d")
+		(property "Reference" "D13"
+			(at 102.87 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 102.87 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 102.87 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 102.87 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "43c613b9-28e6-58c8-8b84-22c1d709c799")
+		)
+		(pin "2"
+			(uuid "2cb5c926-3cdb-5a00-97e3-d5503b21c9c9")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D13")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 106.68 86.36) (xy 106.68 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d3fb2c22-2cf4-5089-8305-a0c897a79c01")
+	)
+	(label "ROW1"
+		(at 106.68 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "cf2320cb-2fee-524c-b6ac-2b3a1f6ef8f1")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 123.19 86.36 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "539c5007-2ac4-5990-b40e-da96d535c945")
+		(property "Reference" "K14"
+			(at 123.19 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 123.19 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 123.19 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 123.19 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "7ba0a3b3-e542-5e35-a9fe-19829ab85a69")
+		)
+		(pin "2"
+			(uuid "8ec3051d-3b8e-5ba3-ba9c-d8096652f02b")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K14")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 119.38 86.36) (xy 114.3 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0c64e235-950f-5bd7-aae3-a7005096571c")
+	)
+	(label "COL3"
+		(at 114.3 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e1214792-4399-5b18-af41-b513fe9618a5")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 130.81 86.36 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "f32f6053-5c3d-5914-ab4f-4b8a857935e6")
+		(property "Reference" "D14"
+			(at 130.81 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 130.81 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 130.81 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 130.81 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "04b9c112-7748-5f57-bf62-27d3b2f98cae")
+		)
+		(pin "2"
+			(uuid "aecf174a-2424-582f-b1c9-991046aa0e26")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D14")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 134.62 86.36) (xy 134.62 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b34c3428-67eb-5ab6-8ecb-42e94d9c084b")
+	)
+	(label "ROW1"
+		(at 134.62 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "f2545158-df75-5c36-a954-a8d0fe9bd8fb")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 151.13 86.36 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "1f515b98-f389-5c59-8fba-72527821f419")
+		(property "Reference" "K15"
+			(at 151.13 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 151.13 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 151.13 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 151.13 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "8e2f1fbc-decc-55e0-a3bd-fe1fca0528bd")
+		)
+		(pin "2"
+			(uuid "e4679e9b-fd37-5716-8d9d-fcf92b77a5c4")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K15")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 147.32 86.36) (xy 142.24 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "54bb545b-3316-53c4-9686-c9f6dc7f83ff")
+	)
+	(label "COL4"
+		(at 142.24 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "4c8eb821-5281-52d2-8a00-bc217fd0a98f")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 158.75 86.36 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "47226f70-24a2-5723-81e5-52f957fbe9fe")
+		(property "Reference" "D15"
+			(at 158.75 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 158.75 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 158.75 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 158.75 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "4f06acc3-8790-520d-add2-8c094ef34c3b")
+		)
+		(pin "2"
+			(uuid "1632d92a-21f6-5371-a211-892ec0c2f1ba")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D15")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 162.56 86.36) (xy 162.56 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "48993103-918d-5eb2-b93a-bcfbd5274bd4")
+	)
+	(label "ROW1"
+		(at 162.56 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "ab0e6f1a-ad77-5a64-86f7-821823ac678c")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 39.37 111.76 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "7d399e80-60b6-5d42-9c95-8fcc9e77af39")
+		(property "Reference" "K21"
+			(at 39.37 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 39.37 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 39.37 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 39.37 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "72345492-4470-5fdf-9c2f-8d68177c95bc")
+		)
+		(pin "2"
+			(uuid "eed27e35-1e57-5f10-8888-4dcc35a9e005")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K21")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 35.56 111.76) (xy 30.48 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c8a87620-f9b2-5d27-a7b4-b56c30664200")
+	)
+	(label "COL0"
+		(at 30.48 111.76 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "b1a83823-f276-5520-9df0-2fcfb437150c")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 46.99 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "f8ca525e-51ab-502c-bf99-2063950de6bc")
+		(property "Reference" "D21"
+			(at 46.99 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 46.99 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 46.99 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 46.99 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "db0b0356-5dad-5f6d-aa9d-edd144c92574")
+		)
+		(pin "2"
+			(uuid "3fece113-1fcb-5ae2-9a26-5d3d3186cd96")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D21")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 50.8 111.76) (xy 50.8 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6416f6cd-075c-5058-a1a3-552449a39f01")
+	)
+	(label "ROW2"
+		(at 50.8 116.84 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "51967ce1-1050-5b3c-b2ce-2e00e25feccd")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 67.31 111.76 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "8ce8d835-ccd2-58b0-9817-df8b29e3a0fb")
+		(property "Reference" "K22"
+			(at 67.31 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 67.31 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 67.31 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 67.31 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e5f5202e-3cda-5ae6-addd-af598a14eeb5")
+		)
+		(pin "2"
+			(uuid "81785428-64df-5152-ab7e-a4c0c32fde12")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K22")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 63.5 111.76) (xy 58.42 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "945e0a95-007f-5398-847e-e1c8e5fd67c0")
+	)
+	(label "COL1"
+		(at 58.42 111.76 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "15677157-a772-5850-ba8c-1a6cedb0aea6")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 74.93 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "45866984-3fa5-50c0-8385-5a639f88b014")
+		(property "Reference" "D22"
+			(at 74.93 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 74.93 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 74.93 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 74.93 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "93efcdd3-fb72-5779-a4aa-0dc9f88a6428")
+		)
+		(pin "2"
+			(uuid "ceddcad3-9dba-5472-9913-37467701c65d")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D22")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 78.74 111.76) (xy 78.74 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "88f44876-a079-5783-951c-97412d3b94b4")
+	)
+	(label "ROW2"
+		(at 78.74 116.84 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "805238c9-7cd5-5744-8dfa-0113b334edd3")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 95.25 111.76 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "6d133182-6295-54ad-a050-41a7976e9ee0")
+		(property "Reference" "K23"
+			(at 95.25 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 95.25 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 95.25 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 95.25 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "66e0eba5-687f-5d29-9d0d-c2c747960b27")
+		)
+		(pin "2"
+			(uuid "2916ea72-0634-5c75-be9a-3218cc270faa")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K23")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 91.44 111.76) (xy 86.36 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "66275f3c-486a-5718-ba55-fae34d3e9657")
+	)
+	(label "COL2"
+		(at 86.36 111.76 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "69c63ebb-9520-50ad-aca9-c2cbc8463e36")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 102.87 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "d7a0833a-8a56-595d-b7c9-9509ab78bdf7")
+		(property "Reference" "D23"
+			(at 102.87 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 102.87 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 102.87 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 102.87 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "acded38e-2d5b-5484-b767-5ef5ec076236")
+		)
+		(pin "2"
+			(uuid "ad2818c8-0a35-5a31-b0b8-e0c56e7a8bd5")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D23")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 106.68 111.76) (xy 106.68 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "bd67500c-edce-5c78-8058-5a44ed915883")
+	)
+	(label "ROW2"
+		(at 106.68 116.84 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "b0e03945-6808-5869-9cc9-91c5a4d9f201")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 123.19 111.76 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "4a2748e8-8bc9-597c-aae7-cf75c70037e0")
+		(property "Reference" "K24"
+			(at 123.19 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 123.19 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 123.19 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 123.19 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "83ab27ab-cf12-5174-b76f-7bc0a396424e")
+		)
+		(pin "2"
+			(uuid "3232e916-6728-52d3-bad7-6f2ed702bb0b")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K24")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 119.38 111.76) (xy 114.3 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "03522cd5-ce2a-5aa8-8705-6902c8bc0262")
+	)
+	(label "COL3"
+		(at 114.3 111.76 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e8a8d056-9b56-5584-b30f-88ac4731ea17")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 130.81 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "0620ea6d-c274-52bf-b8d6-9f49e4f7a685")
+		(property "Reference" "D24"
+			(at 130.81 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 130.81 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 130.81 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 130.81 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "b7c4e833-57bb-5c16-bc90-a1a6c52db94a")
+		)
+		(pin "2"
+			(uuid "759252b4-0973-5277-b9f1-06443a7e8c7d")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D24")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 134.62 111.76) (xy 134.62 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3795601e-ffe5-50a7-a329-70e97987a742")
+	)
+	(label "ROW2"
+		(at 134.62 116.84 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "ada5a2a1-b702-5f0e-aa56-354374c450c0")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 151.13 111.76 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "04121874-01f7-5e5d-96e4-749b29e412d2")
+		(property "Reference" "K25"
+			(at 151.13 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 151.13 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 151.13 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 151.13 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "d62e408e-a94f-510f-a2da-61bf3c13273c")
+		)
+		(pin "2"
+			(uuid "b837bbee-d52d-5864-bc41-fa3db57bc4ff")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K25")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 147.32 111.76) (xy 142.24 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "46fb70bc-b08c-5292-824f-0816f45bde8a")
+	)
+	(label "COL4"
+		(at 142.24 111.76 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "654a989a-90e8-5e30-9d60-a2866c9d6709")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 158.75 111.76 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "c09d692c-451c-5580-a3b6-cb19ff57ee17")
+		(property "Reference" "D25"
+			(at 158.75 109.22 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 158.75 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 158.75 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 158.75 111.76 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "9be9a45b-18fe-5043-a415-50343346e2bd")
+		)
+		(pin "2"
+			(uuid "2cc130fb-bae4-56b4-afce-bbdc3571ad97")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D25")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 162.56 111.76) (xy 162.56 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1ad580b7-8fee-58e9-aaf7-86359c9b3d17")
+	)
+	(label "ROW2"
+		(at 162.56 116.84 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "43bee42f-f3d5-531a-9f61-c6bf87971521")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 95.25 137.16 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "ae6081a3-bb06-5a3c-9ae4-14555cfbaa86")
+		(property "Reference" "K30"
+			(at 95.25 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 95.25 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 95.25 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 95.25 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e230a71d-634c-5de9-bfdb-a864739f292f")
+		)
+		(pin "2"
+			(uuid "68d1658f-6d9d-5077-9a0a-8821ee203396")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K30")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 91.44 137.16) (xy 86.36 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0215cd5b-7216-55e1-ba0d-8f9509eeac2c")
+	)
+	(label "COL2"
+		(at 86.36 137.16 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "96c8e987-3775-5f3b-bded-39287b3708b2")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 102.87 137.16 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "ef7ffede-c99d-56bc-a676-fc14dad52ecb")
+		(property "Reference" "D30"
+			(at 102.87 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 102.87 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 102.87 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 102.87 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "6980f81e-5ec1-52cc-97eb-4a56cd74fc34")
+		)
+		(pin "2"
+			(uuid "16dac2d3-39c2-5203-bb36-8800cc93091d")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D30")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 106.68 137.16) (xy 106.68 142.24)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ae65741a-6422-5b56-85b2-ce7c524dfa5a")
+	)
+	(label "ROW3"
+		(at 106.68 142.24 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "4dee4155-6720-5597-8ad0-1d4074f30032")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 123.19 137.16 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "65c1cb87-8c27-519b-ad67-a7b2e812097e")
+		(property "Reference" "K31"
+			(at 123.19 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 123.19 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 123.19 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 123.19 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "c075f68f-b0f4-562c-9c1d-d48b9403acb8")
+		)
+		(pin "2"
+			(uuid "a4ba65c7-41b5-5704-9338-2ccff84afb3e")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K31")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 119.38 137.16) (xy 114.3 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "71aaa7e6-b114-59c5-b231-82371e4647e7")
+	)
+	(label "COL3"
+		(at 114.3 137.16 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "b1ea7201-4ed3-5bba-85f0-dfff243c7203")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 130.81 137.16 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "27f46c8a-fa87-51fe-80dc-6af8d9c91993")
+		(property "Reference" "D31"
+			(at 130.81 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 130.81 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 130.81 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 130.81 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "6db2fb3b-0d51-5999-adf9-b02a00ad5c1f")
+		)
+		(pin "2"
+			(uuid "fc90c452-3144-5c82-b5f3-6056a5f3432b")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D31")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 134.62 137.16) (xy 134.62 142.24)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2625cdb2-d19b-5628-a72f-b8115c057ed4")
+	)
+	(label "ROW3"
+		(at 134.62 142.24 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "0c9ae6c5-85a2-5e18-b2ce-c35fe4f72720")
+	)
+	(symbol
+		(lib_id "keyboard_parts:KEYSW")
+		(at 151.13 137.16 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "22b0b1f6-80d4-5622-8535-a76a714d865c")
+		(property "Reference" "K32"
+			(at 151.13 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "KEYSW"
+			(at 151.13 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:Kailh_Hot_Swap_Socket_Low_Profile_MX_Switch_1350"
+			(at 151.13 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 151.13 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "49c14608-1fcc-5adb-bd98-978409f745fe")
+		)
+		(pin "2"
+			(uuid "183d1c7a-3da5-5624-b2ef-d4d3c7c279a9")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "K32")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 147.32 137.16) (xy 142.24 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "90fdbb95-a88b-51dd-8123-ff1a74670ecd")
+	)
+	(label "COL4"
+		(at 142.24 137.16 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "dbebf207-7ba1-5a4a-a09a-62725286e132")
+	)
+	(symbol
+		(lib_id "Device:D")
+		(at 158.75 137.16 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "2fb31d22-1b49-54dd-bdd3-cc91bc6d5025")
+		(property "Reference" "D32"
+			(at 158.75 134.62 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "1N4148W"
+			(at 158.75 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" "keyboard_parts:D_1N4148W_SMD"
+			(at 158.75 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 158.75 137.16 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "491d0618-963d-5445-9ef5-cfbe0d482a77")
+		)
+		(pin "2"
+			(uuid "25633bd8-d6f5-5570-9a8b-03de40e876e2")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "D32")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 162.56 137.16) (xy 162.56 142.24)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "76cf1996-3c90-562a-9a7b-17b204034540")
+	)
+	(label "ROW3"
+		(at 162.56 142.24 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "60ad857c-7237-5d29-be30-845c5848dfcf")
+	)
+	(symbol
+		(lib_id "keyboard_parts:MINI_nRF52840")
+		(at 233.68 91.44 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "20fe3efb-5b50-5738-b0f9-2006811290fd")
+		(property "Reference" "U1"
+			(at 233.68 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "MINI nRF52840"
+			(at 233.68 106.68 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "keyboard_parts:MINI_nRF52840"
+			(at 233.68 91.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 233.68 91.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "05e6cf64-2821-5230-a9c1-4e12c1ab78c1")
+		)
+		(pin "2"
+			(uuid "90f7fa71-ca2a-5fbd-b183-59bf3d04558f")
+		)
+		(pin "3"
+			(uuid "cfb95926-8ace-5ab8-8c9f-3d616a96e4f1")
+		)
+		(pin "4"
+			(uuid "10114464-df36-59a4-95d8-cdefbf335f78")
+		)
+		(pin "5"
+			(uuid "3abee9bc-06b6-5475-9acc-91a12fade54f")
+		)
+		(pin "6"
+			(uuid "74afc91f-2a0b-5afc-ace0-cf9c7f9a831c")
+		)
+		(pin "7"
+			(uuid "73ee0aed-78d4-506a-b260-f4ee1c975b21")
+		)
+		(pin "8"
+			(uuid "5f6adc49-6574-5ed8-9edd-c11814b6f8ac")
+		)
+		(pin "9"
+			(uuid "e33a5414-7e9d-5db1-afe9-e0ef86ee584c")
+		)
+		(pin "10"
+			(uuid "e4ac75a3-82c1-5459-962d-e9b484c94d82")
+		)
+		(pin "11"
+			(uuid "9f9dbbe5-cf70-5552-a2ed-f09f47761387")
+		)
+		(pin "12"
+			(uuid "f498ee8c-0bd2-574d-b3de-e9fefd1c005f")
+		)
+		(pin "13"
+			(uuid "3d99f8d1-f2e0-504e-9233-1ecc27a7fd45")
+		)
+		(pin "14"
+			(uuid "888d551f-ec1f-5116-882e-a4a154322193")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "U1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 220.98 83.82) (xy 215.9 83.82)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "4bbdf20b-30c5-5652-9324-e0a3f6cf5c8b")
+	)
+	(label "COL0"
+		(at 215.9 83.82 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "de1ab179-bc37-5168-a2f6-9bf78cb3a098")
+	)
+	(wire
+		(pts
+			(xy 220.98 86.36) (xy 215.9 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b1312cec-3efc-581a-8c18-8b29a234e1c3")
+	)
+	(label "COL1"
+		(at 215.9 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "619fa09a-fbc0-5457-bdd7-dc0594de4d4e")
+	)
+	(wire
+		(pts
+			(xy 220.98 88.9) (xy 215.9 88.9)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "02d8c0a0-b441-5dfa-830c-042593223872")
+	)
+	(label "COL2"
+		(at 215.9 88.9 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "86a53ab9-1047-544e-ba26-2e3fb57ebcb7")
+	)
+	(wire
+		(pts
+			(xy 220.98 91.44) (xy 215.9 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "8ba49dd2-46bc-55b1-8108-6418ccaa7ce0")
+	)
+	(label "COL3"
+		(at 215.9 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "c5bf75d9-a2c1-5c43-9318-3ec4c3d257c8")
+	)
+	(wire
+		(pts
+			(xy 220.98 93.98) (xy 215.9 93.98)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6c61adfe-873b-560b-a388-5a2583383622")
+	)
+	(label "COL4"
+		(at 215.9 93.98 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "32b84d8f-2fc6-5fcd-9a8e-23d1bcf9e960")
+	)
+	(no_connect
+		(at 220.98 96.52)
+		(uuid "07ffa004-9b89-5004-a697-28ba73b4a992")
+	)
+	(no_connect
+		(at 220.98 99.06)
+		(uuid "b6133fb6-b4fc-50b7-93f8-c954feafdc47")
+	)
+	(wire
+		(pts
+			(xy 246.38 83.82) (xy 251.46 83.82)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f0a9b628-ffb6-5f25-83e9-7fbf05fd115f")
+	)
+	(label "ROW0"
+		(at 251.46 83.82 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4b67d794-42fb-5ef1-a3a7-86084fab78f5")
+	)
+	(wire
+		(pts
+			(xy 246.38 86.36) (xy 251.46 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2dfd5e62-08e6-5197-a930-0f52b6279639")
+	)
+	(label "ROW1"
+		(at 251.46 86.36 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "ebee39e9-6ea9-5883-8afd-bb9f49366795")
+	)
+	(wire
+		(pts
+			(xy 246.38 88.9) (xy 251.46 88.9)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0588d3f9-c6a9-5e81-b5ed-933a94a6ad05")
+	)
+	(label "ROW2"
+		(at 251.46 88.9 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b2be8ba9-3719-5e46-a52a-bf5546114ca1")
+	)
+	(wire
+		(pts
+			(xy 246.38 91.44) (xy 251.46 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6303103a-6bf0-5d3a-a9e9-373a23c0a668")
+	)
+	(label "ROW3"
+		(at 251.46 91.44 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "9f5dc4b4-4318-586c-bf60-3346167342cd")
+	)
+	(no_connect
+		(at 246.38 93.98)
+		(uuid "97bc9665-aa4d-5f7a-ae58-91f39f231f14")
+	)
+	(wire
+		(pts
+			(xy 246.38 96.52) (xy 252.73 96.52)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f0c78fad-140e-545c-bab7-08cec71f775a")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 252.73 96.52 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "2104554e-11cc-52d0-b036-8adbf30aecc5")
+		(property "Reference" "#PWR01"
+			(at 252.73 93.98 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 252.73 99.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" ""
+			(at 252.73 96.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 252.73 96.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "4aa5e02c-b635-5363-b83f-b221f9fb69ba")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "#PWR01")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(no_connect
+		(at 246.38 99.06)
+		(uuid "8c24ea4b-99e0-5662-96f3-e650cf67d3f5")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 261.62 127 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "d8662dca-873d-5d3c-9d75-d062a80d807d")
+		(property "Reference" "#PWR02"
+			(at 261.62 124.46 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 261.62 130 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" ""
+			(at 261.62 127 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 261.62 127 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2bf3cce7-1a0e-5d38-a5a0-338d5e36c407")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "#PWR02")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 261.62 127) (xy 261.62 121.92)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "227832c6-dd9e-5cc4-a664-34f88a80daf9")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 261.62 121.92 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "14e67a13-b6a0-5427-864d-e60a32edf7b0")
+		(property "Reference" "#FLG01"
+			(at 261.62 119.38 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 261.62 124.92 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" ""
+			(at 261.62 121.92 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 261.62 121.92 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "07fd720b-4560-5b96-bf15-17d5b1e06c42")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "#FLG01")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector_Generic:Conn_01x02")
+		(at 190.5 149.86 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "e3ad018e-2095-51ba-bce9-948b0ebe2bdf")
+		(property "Reference" "J1"
+			(at 190.5 147.32 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "BATTERY"
+			(at 190.5 156.21 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical"
+			(at 190.5 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 190.5 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "76193f2f-486d-5424-a678-6e5599f0ff73")
+		)
+		(pin "2"
+			(uuid "726e2ab8-d082-59af-adc2-7ffd2bbb8056")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "J1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 185.42 149.86) (xy 180.34 149.86)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ff0a2758-dc5d-5902-b28f-1a70bae53ec7")
+	)
+	(label "BAT_P"
+		(at 180.34 149.86 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "02887399-126e-54b3-9304-2a4551c86fa1")
+	)
+	(wire
+		(pts
+			(xy 185.42 152.4) (xy 180.34 152.4)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "654ab94c-1373-5df4-90b3-ec41f22f5e3b")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 180.34 152.4 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "7bed5499-de39-5f45-a15a-7732592e9780")
+		(property "Reference" "#PWR03"
+			(at 180.34 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 180.34 155.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" ""
+			(at 180.34 152.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 180.34 152.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "3770ae8a-50e5-53c9-ad09-d922a5340c42")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "#PWR03")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Switch:SW_SPDT")
+		(at 223.52 149.86 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "b1c65690-1947-51a5-b6a0-cbcb3c96b85a")
+		(property "Reference" "SW1"
+			(at 223.52 147.32 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "POWER"
+			(at 223.52 157.48 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Button_Switch_THT:SW_Slide_SPDT_Straight_CK_OS102011MS2Q"
+			(at 223.52 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 223.52 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "a53affdb-2ce7-5ab8-a24f-916bee1e9a78")
+		)
+		(pin "2"
+			(uuid "c4bcbabf-141d-52b8-b589-e75860d793c7")
+		)
+		(pin "3"
+			(uuid "5536d2ce-0202-51b9-bc8c-bab0fe3ddcdf")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "SW1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 218.44 149.86) (xy 213.36 149.86)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "300fc8d0-a68f-576f-975a-f8e70a909158")
+	)
+	(label "BAT_P"
+		(at 213.36 149.86 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "26995814-5d43-5130-b895-77a14eec0793")
+	)
+	(wire
+		(pts
+			(xy 228.6 147.32) (xy 233.68 147.32)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2f0fcf0c-16bd-5aa0-afb3-5975124a1fda")
+	)
+	(label "BAT_SW"
+		(at 233.68 147.32 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "80f7c77a-e10d-5604-81f2-eb6a352d0caa")
+	)
+	(no_connect
+		(at 228.6 152.4)
+		(uuid "707f6490-27c9-5e9c-a647-722e2d89f502")
+	)
+	(symbol
+		(lib_id "Connector_Generic:Conn_01x02")
+		(at 251.46 149.86 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "519d6ea4-4b42-5149-9a49-16b6e0dcaddb")
+		(property "Reference" "J2"
+			(at 251.46 147.32 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "BAT_PADS"
+			(at 251.46 156.21 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "keyboard_parts:BAT_PADS"
+			(at 251.46 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 251.46 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e17cb2b9-1a38-5ae2-ac7e-158ab8d37b5b")
+		)
+		(pin "2"
+			(uuid "b392a07c-751c-5d00-845a-4a0138b31dad")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "J2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 246.38 149.86) (xy 241.3 149.86)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3ba37d99-2d8d-5333-bc29-ab5cf403a451")
+	)
+	(label "BAT_SW"
+		(at 241.3 149.86 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "c9452381-6a2c-517d-b66b-efdd73281f0e")
+	)
+	(wire
+		(pts
+			(xy 246.38 152.4) (xy 241.3 152.4)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "e7612ff5-f3ee-52f9-8a25-ea33e0ade5e2")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 241.3 152.4 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "8729d6ea-5036-5942-959b-a4c2432f0c11")
+		(property "Reference" "#PWR04"
+			(at 241.3 149.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 241.3 155.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Footprint" ""
+			(at 241.3 152.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 241.3 152.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "6eb26f6e-6170-5dc3-bfa1-ee54d38535c2")
+		)
+		(instances
+			(project "keyboard_pcb"
+				(path "/b7f3c0de-9a51-4c1a-8f10-2b6c7d8e9f01"
+					(reference "#PWR04")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(text "A SIDE: switches + MINI nRF52840 (up side).  B SIDE: hot-swap sockets + 1N4148W SMD diodes + power parts."
+		(at 12 40.64 0)
+		(effects
+			(font
+				(size 1.6 1.6)
+			)
+			(justify left)
+		)
+		(uuid "c631b069-9efb-545c-849d-b9832d73d9cd")
+	)
+	(text "Right half = mirrored left half.  The socket footprint has pads on both sides, so the same PCB can also be flipped."
+		(at 12 44.45 0)
+		(effects
+			(font
+				(size 1.2 1.2)
+			)
+			(justify left)
+		)
+		(uuid "265f5dbf-985e-55b7-81d2-3eea4c8ca600")
+	)
+	(text "U1: MINI nRF52840, 2x7 2.54 mm headers - plated through holes, plug the module in from the top side (either side works)."
+		(at 12 48.26 0)
+		(effects
+			(font
+				(size 1.2 1.2)
+			)
+			(justify left)
+		)
+		(uuid "f1a1bc6e-d1ae-56e1-b624-d3dbe7e7d56a")
+	)
+	(text "BLE split: no cable between the halves.  USB-C on the module is for charging/flashing only."
+		(at 12 52.07 0)
+		(effects
+			(font
+				(size 1.2 1.2)
+			)
+			(justify left)
+		)
+		(uuid "07bab460-6a17-5a5a-ad41-882884391c47")
+	)
+	(text "J2.1 -> wire -> U1 BAT+ ; J2.2 -> wire -> U1 BAT-  (measure the module pads first: some batches have the silk swapped)"
+		(at 12 176 0)
+		(effects
+			(font
+				(size 1.1 1.1)
+			)
+			(justify left)
+		)
+		(uuid "da020fe4-e860-519c-a64b-7c09f42be229")
+	)
+	(text "Matrix: COL2ROW, diodes anode=switch cathode=row. 1N4148W SOD-123.  ZMK: col-gpios P0.02 P0.03 P0.28 P0.29 P0.04 / row-gpios P1.12 P1.13 P1.14 P1.15."
+		(at 12 179.5 0)
+		(effects
+			(font
+				(size 1.1 1.1)
+			)
+			(justify left)
+		)
+		(uuid "5937852d-df0d-5342-9585-8a94ef129aeb")
+	)
+	(text "U1 pins: 1-5 COL0..COL4 | 6,7 D5,D6 unused | 8-11 ROW0..ROW3 | 12 3V3 | 13 GND | 14 5V"
+		(at 12 183 0)
+		(effects
+			(font
+				(size 1.1 1.1)
+			)
+			(justify left)
+		)
+		(uuid "72d3d5f1-6147-5602-a118-2337c8b76c18")
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)
