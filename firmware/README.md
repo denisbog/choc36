@@ -92,8 +92,24 @@ cp dist/choc36-left.uf2 /media/$USER/XIAO-SENSE/
 The same route works for the bootloader's serial/BLE DFU; the UF2 file is just
 a container for `payload at 0x27000` (family `0xADA52840`).
 
-If you have SWD (the module's pads), `cargo run --release` from `fw/` also
-works (probe-rs, `--chip nRF52840_xxAA`), and `defmt` log output goes to RTT.
+### SWD / probe-rs
+
+`probe-rs run --release` from `fw/` flashes over SWD and streams the `defmt` logs
+over RTT — useful while working on the firmware.  Note that the UF2 bootloader
+validates the application against a record it keeps for itself, and an SWD flash
+does not update that record: after `probe-rs download` the bootloader usually
+*refuses* the application and comes up in DFU mode.  Flashing the `.uf2` once
+fixes the record (and is the recommended way to flash).
+
+### LED status
+
+The module's red LED (`P0.26`, inside the XIAO) is the only status output:
+
+| LED | meaning |
+|---|---|
+| off | the firmware did not get past clock/`embassy_nrf::init` |
+| blinking (2 Hz) | running, but the host has not configured the USB device |
+| on | USB configured — typing works |
 
 > The `0x27000` offset is not optional: the bootloader keeps the MBR + S140
 > softdevice below it.  Flashing an image linked at `0x0` leaves the board dead
@@ -177,6 +193,30 @@ Everything else — Colemak-DH alphas, mirrored home-row mods, clipboard keys,
 numpad/symbol/F-key placement, mouse movement and wheel — is Miryoku's own
 data, generated from upstream.
 
+## Boot details worth knowing
+
+* **`cortex-m-rt` must be built with the `set-vtor` feature** (`fw/Cargo.toml`).
+  The UF2 bootloader jumps into the application *without* setting `SCB.VTOR`,
+  so without that feature every interrupt is fetched from the bootloader's
+  vector table at address 0: the USB interrupt never reaches this firmware, the
+  core ends up executing bootloader code and the device never enumerates.  This
+  was the reason the first builds looked "dead" even though the firmware ran.
+* **The 32 MHz crystal is started with a bounded wait** instead of
+  `HfclkSource::ExternalXtal`, so a failing crystal cannot hang the boot before
+  USB or the DFU fallback exist.  USB needs the crystal; `init` then leaves the
+  clock alone (`HfclkSource::Internal`).
+* **`SoftwareVbusDetect`** is used instead of the hardware VBUS detector: the
+  board is always USB-powered, and the hardware path can leave the USB pull-up
+  disabled if `USBREGSTATUS`/`OUTPUTRDY` misbehaves.
+* **Self-recovery:** a panic, a hard fault, or 10 s without the host configuring
+  the device makes the firmware write `GPREGRET = 0x57` and reset into the UF2
+  bootloader, so the board can never end up dark and unflashable.  The faulting
+  PC/LR are parked in `FAULT_PC`/`FAULT_LR` and can be read over SWD
+  (`probe-rs read --chip nRF52840_xxAA b32 <addr> 1`).
+* **Scan pacing** uses `embassy-time` on the RTC1 driver (1 ms per matrix scan,
+  ~1 kHz measured).  Reports are pushed into an `embassy-sync` channel and
+  written by a separate future, so a stalled USB host never blocks scanning.
+
 ## Tests
 
 The whole layout/layer/tap-hold logic is a `no_std` library, so it is tested on
@@ -207,7 +247,9 @@ Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant
 
 | symptom | cause |
 |---|---|
-| no keys, no USB device | firmware not linked at `0x27000` / wrong half feature? |
+| no USB device at all, LED dark | `set-vtor` missing from `cortex-m-rt`, or the image is not linked at `0x27000` |
+| no USB device, LED blinking | host side: try another port/cable; check `dmesg` |
+| board comes up as a `XIAO-SENSE` drive instead of a keyboard | bootloader rejected the app record: flash the `.uf2` (see [SWD / probe-rs](#swd--probe-rs)) |
 | USB device appears, no keys | diode orientation (see [Hardware](#hardware)); check `ROW*` pull direction |
 | some keys dead | a column or row net unsoldered: `../tools/measure_fp.py` and the schematic give the pad |
 | wrong key for the same physical position | wrong `SIDE`: rebuild with `--features right` |

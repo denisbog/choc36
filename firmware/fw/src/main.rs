@@ -9,24 +9,36 @@
 //! Both halves run this same firmware; the only difference is the `right`
 //! feature (the base/button tables and the thumb taps are mirrored).  Build
 //! with `--features right` for the right half.
+//!
+//! Two things are easy to get wrong on this board (both are load-bearing here):
+//!
+//! * `cortex-m-rt` must be built with the `set-vtor` feature.  The UF2
+//!   bootloader jumps to the application without touching `SCB.VTOR`, so
+//!   without it every interrupt is fetched from the bootloader's vector table
+//!   at address 0: USB and timer interrupts never reach this firmware and the
+//!   CPU ends up executing bootloader code.
+//! * the 32 MHz crystal is started with a bounded wait instead of
+//!   `HfclkSource::ExternalXtal`, so a missing/failing crystal cannot hang the
+//!   boot before USB or the DFU fallback come up.
 
 #![no_std]
 #![no_main]
 
-use defmt::info;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use defmt::{info, warn};
 use defmt_rtt as _;
-use panic_probe as _;
 
 use embassy_executor::Spawner;
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
-use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
+use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
 use embassy_nrf::usb::Driver;
 use embassy_nrf::{bind_interrupts, config, pac, peripherals, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};
-use embassy_usb::{Builder, Config as UsbConfig};
+use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
 use miryoku_core::keymap::{Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
@@ -47,26 +59,87 @@ const DEBOUNCE_SCANS: u8 = 5;
 /// if the host is not draining them (no cable in, host not configured, ...).
 static REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
 
-// Timestamps for defmt/RTT log lines.
-defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
+// Log line counter (avoids depending on the time driver from the logger).
+static LOGS: AtomicU32 = AtomicU32::new(0);
+defmt::timestamp!("{=u32}", LOGS.fetch_add(1, Ordering::Relaxed));
+
+/// Set once the host has configured the USB device.
+static CONFIGURED: AtomicBool = AtomicBool::new(false);
+
+/// How long to wait for the host to configure the device before giving up and
+/// returning to the UF2 bootloader.  Generous: a slow hub can take a second.
+const USB_TIMEOUT_MS: u32 = 10_000;
+
+/// A panic must never leave the keyboard dark and unflashable: report it and
+/// drop back into the UF2 bootloader, which always comes back on USB.
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    match info.location() {
+        Some(loc) => warn!("panic at {}:{}", loc.file(), loc.line()),
+        None => warn!("panic"),
+    }
+    enter_bootloader()
+}
+
+struct DeviceHandler;
+
+impl Handler for DeviceHandler {
+    fn configured(&mut self, configured: bool) {
+        CONFIGURED.store(configured, Ordering::Relaxed);
+    }
+}
+
+/// Faulting PC/LR, parked in RAM so they can be read back over SWD after the
+/// board has dropped into the bootloader.
+#[no_mangle]
+pub static FAULT_PC: AtomicU32 = AtomicU32::new(0);
+#[no_mangle]
+pub static FAULT_LR: AtomicU32 = AtomicU32::new(0);
+
+/// A hard fault bypasses the panic handler; catch it as well.
+#[cortex_m_rt::exception]
+unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
+    FAULT_PC.store(frame.pc(), Ordering::Relaxed);
+    FAULT_LR.store(frame.lr(), Ordering::Relaxed);
+    warn!("hard fault at {=u32:#x}", frame.pc());
+    enter_bootloader()
+}
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<peripherals::USBD>;
-    CLOCK_POWER => usb::vbus_detect::InterruptHandler;
 });
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
-    let mut cfg = config::Config::default();
-    // The module has a 32 MHz crystal; USB needs it.
-    cfg.hfclk_source = config::HfclkSource::ExternalXtal;
+    // Start the 32 MHz crystal (USB needs it) with a bounded wait: if it does
+    // not come up, keep booting anyway instead of hanging before USB/DFU.
+    pac::CLOCK.events_hfclkstarted().write_value(0);
+    pac::CLOCK.tasks_hfclkstart().write_value(1);
+    for _ in 0..2_000_000 {
+        if pac::CLOCK.events_hfclkstarted().read() != 0 {
+            break;
+        }
+    }
+    // `Internal` = "do not touch the clock", we started the crystal above.
+    let cfg = config::Config::default();
     let p = embassy_nrf::init(cfg);
+
+    // On-board RGB LED of the XIAO module: common anode, so LOW = on.
+    // It is the only status output this board has:
+    //   dark          -> the firmware did not get past embassy_nrf::init()
+    //   blinking      -> running, USB not configured by the host (yet)
+    //   lit           -> USB configured, typing should work
+    let mut led = Output::new(p.P0_26, Level::High, OutputDrive::Standard);
 
     let side_name = if SIDE == Side::Right { "right" } else { "left" };
     info!("choc36 firmware, side={}", side_name);
 
     // ---- USB
-    let driver = Driver::new(p.USBD, Irqs, HardwareVbusDetect::new(Irqs));
+    // The hardware VBUS detector needs the POWER_CLOCK interrupt and can leave
+    // the pull-up disabled if OUTPUTRDY does not report ready; the board is
+    // always USB-powered, so just tell the driver VBUS is there.
+    let vbus = SoftwareVbusDetect::new(true, true);
+    let driver = Driver::new(p.USBD, Irqs, &vbus);
 
     let mut usb_config = UsbConfig::new(0x1209, 0x0001); // pid.codes
     usb_config.manufacturer = Some("choc36");
@@ -82,6 +155,7 @@ async fn main(_spawner: Spawner) {
     // Lives as long as the USB device; declared before the builder so it is
     // dropped after it.
     let mut hid_state = State::new();
+    let mut device_handler = DeviceHandler;
 
     let mut config_descriptor = [0u8; 256];
     let mut bos_descriptor = [0u8; 128];
@@ -96,7 +170,6 @@ async fn main(_spawner: Spawner) {
         &mut msos_descriptor,
         &mut control_buf,
     );
-
     let hid_config = HidConfig {
         report_descriptor: REPORT_DESCRIPTOR,
         request_handler: None,
@@ -106,6 +179,7 @@ async fn main(_spawner: Spawner) {
         hid_boot_protocol: HidBootProtocol::None,
     };
     let mut writer = HidWriter::<_, 16>::new(&mut builder, &mut hid_state, hid_config);
+    builder.handler(&mut device_handler);
     let mut usb = builder.build();
 
     // ---- matrix: five column outputs, four row inputs
@@ -124,9 +198,7 @@ async fn main(_spawner: Spawner) {
         Input::new(p.P1_14, Pull::Down),
         Input::new(p.P1_15, Pull::Down),
     ];
-
     let mut engine = Engine::new(SIDE);
-
     let usb_fut = async {
         usb.run().await;
     };
@@ -171,6 +243,19 @@ async fn main(_spawner: Spawner) {
                         engine.key(now_ms, r, c, raw[r][c]);
                     }
                 }
+            }
+
+            if !CONFIGURED.load(Ordering::Relaxed) && now_ms > USB_TIMEOUT_MS {
+                warn!("usb not configured after {} ms, returning to the bootloader", USB_TIMEOUT_MS);
+                enter_bootloader();
+            }
+
+            if CONFIGURED.load(Ordering::Relaxed) {
+                led.set_low(); // steady on: enumerated
+            } else if (now_ms / 250) % 2 == 0 {
+                led.set_low(); // slow blink: waiting for the host
+            } else {
+                led.set_high();
             }
 
             engine.tick(now_ms);

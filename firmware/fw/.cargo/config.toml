@@ -3,7 +3,8 @@ target = "thumbv7em-none-eabihf"
 
 
 [target.thumbv7em-none-eabihf]
-rustflags = ["-C", "link-arg=-Tlink.x"]
+# defmt.x merges the .defmt sections so probe-rs can decode the logs
+rustflags = ["-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
 # `cargo run` also works: probe-rs talks to the nRF52840's debug port.  The
 # normal update path is UF2 over the USB bootloader (see ../README.md).
 runner = "probe-rs run --chip nRF52840_xxAA"
