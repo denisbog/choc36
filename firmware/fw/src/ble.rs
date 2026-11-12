@@ -281,6 +281,16 @@ async fn notify_reports(
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
 ) {
+    // Announce the device with an empty report shortly after the connection, so
+    // the host sees HID traffic even before a key is pressed.
+    embassy_time::Timer::after_millis(300).await;
+    let _ = server
+        .hid
+        .input_keyboard
+        .notify(conn, &[0u8; 8], true)
+        .await;
+    let _ = server.hid.input_mouse.notify(conn, &[0u8; 4], true).await;
+
     loop {
         match reports.receive().await {
             Report::Keyboard(r) => {

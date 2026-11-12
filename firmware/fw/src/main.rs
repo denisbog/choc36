@@ -290,16 +290,21 @@ async fn main(_spawner: Spawner) {
             }
 
             engine.tick(now_ms);
-            // USB wins while the host has us configured, otherwise Bluetooth.
+            // Bluetooth wins while a central is connected (wireless first, the
+            // half is meant to run on battery); USB is the fallback.
+            #[cfg(feature = "ble")]
+            let ble_up = ble::CONNECTED.load(Ordering::Relaxed);
+            #[cfg(not(feature = "ble"))]
+            let ble_up = false;
             let usb = CONFIGURED.load(Ordering::Relaxed);
             while let Some(report) = engine.next_report() {
                 // Never block the scan loop on either link.
-                if usb {
-                    REPORTS.try_send(report).ok();
-                }
                 #[cfg(feature = "ble")]
-                if !usb && ble::CONNECTED.load(Ordering::Relaxed) {
+                if ble_up {
                     BLE_REPORTS.try_send(report).ok();
+                }
+                if usb && !ble_up {
+                    REPORTS.try_send(report).ok();
                 }
             }
             if engine.take_boot() {
