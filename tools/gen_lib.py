@@ -120,38 +120,88 @@ def text(kind, value, at, layer, size=1.0, mirror=False, hide=False):
     return body
 
 
+# ---------------------------------------------------------------- copper clip
+# The socket pads sit close to the 3 mm switch-pin clearance holes; their
+# corners would fall inside the drill (DRC hole_clearance, and the drill cuts a
+# copper sliver).  KiCad has no boolean edit for pads, so the generator emits
+# those pads as *custom polygon* pads: the roundrect minus every hole disc grown
+# by the hole-clearance rule.  Same pad number/net/layers/paste, only the copper
+# that fell into the hole is gone.
+CLIP_CLEARANCE = 0.25  # board setup: hole clearance
+CLIP_MARGIN = 0.01     # covers polygon tessellation error
+CLIP_QUAD = 48         # circle segments per quadrant
+
+SOCKET_PAD = 2.6
+SOCKET_RRATIO = 0.2
+
+# (x, y, drill) of the non-plated holes of the reversible PG1350 pattern:
+#   central 3.43 boss, +/-5.5 side pegs, pin clearance holes for both mirrored
+#   switch orientations, and the 0.99 locating pegs.
+HOLES = [
+    (0, 0, 3.429),
+    (0, 5.95, 3),
+    (-5, 3.75, 3),
+    (5, 3.75, 3),
+    (-5.5, 0, 1.7018),
+    (5.5, 0, 1.7018),
+    (-5.22, -4.2, 0.9906),
+    (5.22, -4.2, 0.9906),
+]
+
+
+def clip_roundrect(at, size, rratio, holes=HOLES,
+                   clearance=CLIP_CLEARANCE + CLIP_MARGIN):
+    """rounded-rect centred on `at` minus every hole disc, or None if clean."""
+    try:
+        from shapely.geometry import Point, box
+        from shapely.ops import unary_union
+    except ImportError:
+        return None
+    r = min(rratio * size, size / 2)
+    poly = (box(at[0] - size / 2, at[1] - size / 2, at[0] + size / 2, at[1] + size / 2)
+            .buffer(-r, join_style=2).buffer(r, join_style=1, quad_segs=CLIP_QUAD))
+    discs = [Point(hx, hy).buffer(d / 2 + clearance, quad_segs=CLIP_QUAD)
+             for hx, hy, d in holes]
+    clash = unary_union([d for d in discs if poly.intersects(d)])
+    if clash.is_empty:
+        return None
+    got = poly.difference(clash)
+    if got.is_empty or got.geom_type != "Polygon":
+        return None
+    return [(x - at[0], y - at[1]) for x, y in got.exterior.coords]
+
+
+def custom_pad(kind, at, layers, poly):
+    """custom polygon pad; `poly` is in pad-local coordinates"""
+    pts = "\n".join("\t\t\t\t\t\t(xy %s %s)" % (num(x), num(y)) for x, y in poly)
+    p = ['\t\t(pad "%s" smd custom' % kind,
+         '\t\t\t(at %s %s)' % (num(at[0]), num(at[1])),
+         '\t\t\t(size 0.2 0.2)',
+         '\t\t\t(layers %s)' % " ".join('"%s"' % l for l in layers),
+         '\t\t\t(options\n\t\t\t\t(clearance outline)\n\t\t\t\t(anchor rect)\n\t\t\t)',
+         '\t\t\t(primitives\n\t\t\t\t(gr_poly\n\t\t\t\t\t(pts\n%s\n\t\t\t\t\t)\n'
+         '\t\t\t\t\t(width 0)\n\t\t\t\t\t(fill yes)\n\t\t\t\t)\n\t\t\t)' % pts,
+         '\t\t\t(uuid "%s")' % U(),
+         '\t\t)']
+    return "\n".join(p)
+
+
 def make_hotswap_fp():
-    # hole pattern of the reversible PG1350 socket:
-    #   central 3.43 boss, +/-5.5 side pegs, pin clearance holes for both
-    #   mirrored switch orientations, and the 0.99 locating pegs.
-    pads = [
-        pad("", ("np_thru_hole", "circle"), (0, 0), (3.429, 3.429), 3.429,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (0, 5.95), (3, 3), 3,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (-5, 3.75), (3, 3), 3,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (5, 3.75), (3, 3), 3,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (-5.5, 0), (1.7018, 1.7018), 1.7018,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (5.5, 0), (1.7018, 1.7018), 1.7018,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (-5.22, -4.2), (0.9906, 0.9906), 0.9906,
-            ["*.Cu"]),
-        pad("", ("np_thru_hole", "circle"), (5.22, -4.2), (0.9906, 0.9906), 0.9906,
-            ["*.Cu"]),
-    ]
+    pads = [pad("", ("np_thru_hole", "circle"), (hx, hy), (d, d), d, ["*.Cu"])
+            for hx, hy, d in HOLES]
     # socket contacts: solder a socket on the B side, or on the F side when
     # the board is flipped for the other hand.  Same pad number -> same net.
     for pn, bx, by, fx, fy in (("1", 3.275, 5.95, -3.275, 5.95),
                                ("2", -8.275, 3.75, 8.275, 3.75)):
-        pads.append(pad(pn, ("smd", "roundrect"), (bx, by), (2.6, 2.6),
-                        None, ["B.Cu", "B.Paste", "B.Mask"],
-                        "(roundrect_rratio 0.2)"))
-        pads.append(pad(pn, ("smd", "roundrect"), (fx, fy), (2.6, 2.6),
-                        None, ["F.Cu", "F.Paste", "F.Mask"],
-                        "(roundrect_rratio 0.2)"))
+        for at, layers in (((bx, by), ["B.Cu", "B.Paste", "B.Mask"]),
+                           ((fx, fy), ["F.Cu", "F.Paste", "F.Mask"])):
+            poly = clip_roundrect(at, SOCKET_PAD, SOCKET_RRATIO)
+            if poly:
+                pads.append(custom_pad(pn, at, layers, poly))
+            else:
+                pads.append(pad(pn, ("smd", "roundrect"), at,
+                                (SOCKET_PAD, SOCKET_PAD), None, layers,
+                                "(roundrect_rratio %s)" % num(SOCKET_RRATIO)))
 
     # silkscreen: switch body corners on the front, socket outline on the back
     fc = []

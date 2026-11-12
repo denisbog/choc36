@@ -245,12 +245,25 @@ Set `GROUND_PLANES = False` to go back to the 2-layer version.
 * DRC: no shorts. The board is intentionally **unrouted**, so DRC reports the
   unrouted ratsnest (`unconnected_items`, 92 items; the inner GND planes already
   tie the GND pads together) — that is what you route.
-* Remaining DRC *warnings* are intrinsic to the reversible hot-swap footprint:
-  the F-side (mirrored) socket pads touch the corners of the 3 mm switch-pin
-  clearance holes; the same pattern is used by the community
-  `Kailh_socket_PG1350_reversible` footprint. They are fabrication-safe
-  (the 3 mm holes are non-plated) and were demoted to warnings in the project
-  settings so that real routing errors stay visible as errors.
+* The reversible hot-swap footprint puts the socket pads close to the 3 mm
+  switch-pin clearance holes; their corners fell inside the drill (DRC
+  `hole_clearance`, and the drill would cut a copper sliver). KiCad has no
+  boolean edit for pads, so `tools/gen_lib.py` now emits those two pads as
+  **custom polygon** pads: the roundrect minus every hole disc grown by the
+  0.25 mm hole clearance. Pad number, net, layers, paste and mask are
+  unchanged; ≤ 0.5 mm² of copper per pad is gone (6.53 → 6.02 mm²).
+  `hole_clearance` 36 → **0**, `solder_mask_bridge` 36 → **0**, no new
+  violations, 0 unconnected, ERC 0, parity 0. Regenerating the library keeps
+  the clipped pads, so no manual step is needed.
+* The board in this repo was patched once with the same geometry
+  (`tools/clip_pads.py keyboard_pcb.kicad_pcb --apply`): only the 36 offending
+  pad blocks changed — 1 188 of 19 717 lines — no tracks, zones, uuids or
+  placement were touched. The `.kicad_pro` still demotes `hole_clearance` to a
+  warning, which is harmless now.
+* `tools/clip_pads.py` stays useful for other footprints/boards (needs
+  `shapely`): `--verify` only lists the intruding pads, `--ref K14` limits the
+  run, `--clearance` overrides the 0.25 mm rule, and a `.bak` is written
+  before saving.
 * The remaining silk/courtyard warnings come from the diodes sitting close to
   the switch footprint (they are on B, under the key flange) — move them a
   little if you prefer a tidier silkscreen.
