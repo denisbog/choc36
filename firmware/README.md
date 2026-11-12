@@ -214,36 +214,57 @@ Everything else — Colemak-DH alphas, mirrored home-row mods, clipboard keys,
 numpad/symbol/F-key placement, mouse movement and wheel — is Miryoku's own
 data, generated from upstream.
 
-## Bluetooth split (in progress)
+## Bluetooth (HID over GATT)
 
-The PCB was designed for a BLE split, and the engine half of that is done
-(`Mode::Split`).  What is left is the radio:
+`--features ble` adds a BLE HID keyboard/mouse to a half, so each half works
+wirelessly on its own:
 
-* **Stack choice (verified to build for `thumbv7em-none-eabihf`)**
-  `nrf-sdc` 0.4 (Nordic SoftDevice Controller + MPSL, closed-source libs fetched
-  by `nrf-sdc-sys`) on top of `trouble-host` 0.8.  MPSL/SDC take over
-  `RTC0`, `TIMER0`, `TEMP`, `RADIO`, `POWER_CLOCK`, `SWI0_EGU0`, some PPI
-  channels and `RNG` — none of which this firmware uses today (the time driver
-  is on `RTC1`, VBUS detection is software), so there is no conflict; the USBD
-  interrupt has to be moved to a lower priority than MPSL's.
-  The alternative, `nrf-softdevice` (S140 7.3.0 is already in flash below
-  `0x27000` with this bootloader), does the same job with a higher-level API.
-* **Link design** central/peripheral roles per half (`--features split-central`
-  / `split-peripheral`): the peripheral scans its matrix and notifies its 18-bit
-  key state (4-byte characteristic, notify only) whenever it changes; the
-  central diffs that state into engine events for the peripheral's hand, so no
-  event ordering or loss handling is needed beyond GATT's own reliability.
-* **Roles** the central half is the one plugged into the host (USB HID as
-  today); it starts in `Mode::Solo(SELF)`, switches to `Mode::Split` when the
-  peer connects and back to solo (releasing the peer's keys) when it drops.
-* **Verification plan** `bluetoothctl scan on` should show the peripheral
-  advertising a custom service; on the central, RTT logs show connect +
-  subscribe; then a key on the peripheral half must appear in `evtest` on the
-  central's USB HID.
+```sh
+./build.sh both ble        # -> dist/choc36-{left,right}-ble.uf2
+```
 
-Blocked on hardware access to iterate: the CMSIS-DAP probe is currently
-unplugged, and the running firmware can only reach the UF2 bootloader via the
-`Button` + top-inner-index chord (no key soldering yet) or a double-tap reset.
+* Stack: Nordic **SoftDevice Controller** (`nrf-sdc`, which brings MPSL) under
+  **trouble-host** for the HID-over-GATT layer.  MPSL/SDC take `RTC0`,
+  `TIMER0`, `TEMP`, `RADIO`, `POWER_CLOCK`, `SWI0_EGU0`, a set of PPI channels
+  and `RNG`; the matrix, USB and the `embassy-time` driver (RTC1) are untouched.
+* GATT: the HID service (0x1812) with HID information, the report map (the same
+  descriptor as USB, so report IDs 1 = keyboard and 2 = mouse), protocol mode,
+  control point and one notifying input report per ID.
+* Advertising: connectable, name `choc36 left` / `choc36 right`, appearance
+  keyboard, HID service UUID in the advert.  Address is a fixed random address
+  per half (no static-random cycling yet).
+* **Output selection**: while the USB host has the device configured, reports
+  go to USB; otherwise to BLE if a central is connected.  So one image works
+  wired (charging) and wireless.
+* Pairing: no encryption is requested on the HID characteristics yet, so a
+  Linux host connects without pairing (`bluetoothctl connect <addr>`); bonds
+  live in RAM only, so after a power cycle the host has to reconnect.  For
+  macOS/Windows (and to persist bonds) the next step is `permissions(encrypted)`
+  plus bond storage in flash — the trouble example shows the
+  `sequential-storage` pattern, `nrf-sdc`'s `mpsl::Flash` can host it.
+* For battery operation: nothing busy-waits (the executor sleeps when idle), but
+  connection interval / power tuning is not done yet.
+
+### Testing the BLE image
+
+```sh
+bluetoothctl scan on                 # "choc36 left" / "choc36 right" appear
+bluetoothctl connect <addr>          # subscribes to the input reports
+sudo evtest /dev/input/eventX        # keys should arrive here
+```
+
+The BLE build was compile-verified for both halves; it has **not been run on
+hardware yet** (the SWD probe was unplugged and the UF2 bootloader can only be
+reached with a key chord or a double-tap reset at that point).
+
+## Bluetooth split (future)
+
+The engine already supports the other half of the picture: `Mode::Split` with
+two-hand events (`engine.key(now, hand, row, col, pressed)`), faithful Miryoku
+thumbs and cross-hand mods.  Adding a split link later means notifying the
+peripheral half's 18-bit key state over a second characteristic and feeding it
+to the central half's engine with `Side::Right`, switching `Mode::Solo` →
+`Mode::Split` on connect and back (plus `release_hand`) on disconnect.
 
 ## Boot details worth knowing
 

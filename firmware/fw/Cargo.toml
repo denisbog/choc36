@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 [features]
 # Build the right half.  The default is the left half.
 right = []
+# Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
+# available and is preferred while the USB host has the device configured.
+ble = ["dep:nrf-sdc", "dep:nrf-mpsl", "dep:trouble-host", "dep:static_cell"]
 
 [dependencies]
 miryoku-core = { path = "../core" }
@@ -20,4 +23,9 @@ embassy-futures = "0.1"
 cortex-m = { version = "0.7", features = ["inline-asm", "critical-section-single-core"] }
 cortex-m-rt = { version = "0.7", features = ["set-vtor"] }
 defmt = "1"
+# BLE (optional): Nordic SoftDevice Controller + MPSL under trouble-host.
+nrf-sdc = { version = "0.4", default-features = false, features = ["nrf52840", "defmt", "peripheral"], optional = true }
+nrf-mpsl = { version = "0.4", default-features = false, features = ["defmt"], optional = true }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool"], optional = true }
+static_cell = { version = "2", optional = true }
 defmt-rtt = "1"

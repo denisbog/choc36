@@ -40,6 +40,9 @@ use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass,
 use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
+#[cfg(feature = "ble")]
+mod ble;
+
 use miryoku_core::keymap::{Mode, Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
 use miryoku_core::{Engine, Report};
@@ -58,6 +61,10 @@ const DEBOUNCE_SCANS: u8 = 5;
 /// Reports handed from the keyboard task to the USB task; the oldest is dropped
 /// if the host is not draining them (no cable in, host not configured, ...).
 static REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
+
+/// Same for the Bluetooth task.
+#[cfg(feature = "ble")]
+static BLE_REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
 
 // Log line counter (avoids depending on the time driver from the logger).
 static LOGS: AtomicU32 = AtomicU32::new(0);
@@ -199,6 +206,30 @@ async fn main(_spawner: Spawner) {
         Input::new(p.P1_15, Pull::Down),
     ];
     let mut engine = Engine::new(Mode::Solo(SIDE));
+
+    // ---- Bluetooth (optional): each half is its own BLE HID keyboard
+    #[cfg(feature = "ble")]
+    let (ble_controller, ble_mpsl) = ble::build_controller(ble::BlePeripherals {
+        rng: p.RNG,
+        rtc0: p.RTC0,
+        timer0: p.TIMER0,
+        temp: p.TEMP,
+        mpsl_ppi: (p.PPI_CH19, p.PPI_CH30, p.PPI_CH31),
+        sdc_ppi: ble::SdcPpi {
+            ch17: p.PPI_CH17,
+            ch18: p.PPI_CH18,
+            ch20: p.PPI_CH20,
+            ch21: p.PPI_CH21,
+            ch22: p.PPI_CH22,
+            ch23: p.PPI_CH23,
+            ch24: p.PPI_CH24,
+            ch25: p.PPI_CH25,
+            ch26: p.PPI_CH26,
+            ch27: p.PPI_CH27,
+            ch28: p.PPI_CH28,
+            ch29: p.PPI_CH29,
+        },
+    });
     let usb_fut = async {
         usb.run().await;
     };
@@ -259,9 +290,17 @@ async fn main(_spawner: Spawner) {
             }
 
             engine.tick(now_ms);
+            // USB wins while the host has us configured, otherwise Bluetooth.
+            let usb = CONFIGURED.load(Ordering::Relaxed);
             while let Some(report) = engine.next_report() {
-                // Never block the scan loop on USB.
-                REPORTS.try_send(report).ok();
+                // Never block the scan loop on either link.
+                if usb {
+                    REPORTS.try_send(report).ok();
+                }
+                #[cfg(feature = "ble")]
+                if !usb && ble::CONNECTED.load(Ordering::Relaxed) {
+                    BLE_REPORTS.try_send(report).ok();
+                }
             }
             if engine.take_boot() {
                 enter_bootloader();
@@ -271,6 +310,12 @@ async fn main(_spawner: Spawner) {
         }
     };
 
+    #[cfg(feature = "ble")]
+    let ble_fut = ble::run(ble_controller, ble_mpsl, SIDE, &BLE_REPORTS);
+
+    #[cfg(feature = "ble")]
+    embassy_futures::join::join4(usb_fut, writer_fut, keyboard_fut, ble_fut).await;
+    #[cfg(not(feature = "ble"))]
     embassy_futures::join::join3(usb_fut, writer_fut, keyboard_fut).await;
 }
 

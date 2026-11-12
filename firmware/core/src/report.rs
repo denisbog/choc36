@@ -44,6 +44,20 @@ impl KeyboardReport {
         ]
     }
 
+    /// Report payload without the report ID, as GATT (HOGP) carries it.
+    pub const fn to_payload(&self) -> [u8; 8] {
+        [
+            self.mods,
+            0, // reserved byte, as in the USB report
+            self.keys[0],
+            self.keys[1],
+            self.keys[2],
+            self.keys[3],
+            self.keys[4],
+            self.keys[5],
+        ]
+    }
+
     /// True if no key and no modifier is pressed.
     pub fn is_empty(&self) -> bool {
         self.mods == 0 && self.keys == [0; 6]
@@ -52,6 +66,11 @@ impl KeyboardReport {
 
 impl MouseReport {
     pub const ID: u8 = 2;
+
+    /// Mouse report payload without the report ID (GATT/HOGP).
+    pub const fn to_payload(&self) -> [u8; 4] {
+        [self.buttons, self.dx as u8, self.dy as u8, self.wheel as u8]
+    }
 
     /// `[report id, buttons, dx, dy, wheel]`
     pub const fn to_bytes(&self) -> [u8; 5] {
@@ -122,3 +141,18 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0xC0, //   End Collection
     0xC0, // End Collection
 ];
+
+/// Length of [`REPORT_DESCRIPTOR`].
+pub const HID_DESCRIPTOR_LEN: usize = REPORT_DESCRIPTOR.len();
+
+/// The report descriptor as an array, for GATT attributes that need a size at
+/// compile time (the USB path uses the slice).
+pub const HID_DESCRIPTOR: [u8; HID_DESCRIPTOR_LEN] = {
+    let mut out = [0u8; HID_DESCRIPTOR_LEN];
+    let mut i = 0;
+    while i < HID_DESCRIPTOR_LEN {
+        out[i] = REPORT_DESCRIPTOR[i];
+        i += 1;
+    }
+    out
+};
