@@ -1,0 +1,9 @@
+[package]
+name = "miryoku-core"
+version = "0.1.0"
+edition = "2021"
+description = "Miryoku keymap engine for the 3x5+3 split Choc keyboard (no_std, no_std deps)"
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"

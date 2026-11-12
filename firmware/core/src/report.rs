@@ -1,0 +1,124 @@
+//! HID reports and the report descriptor (one HID interface, two report IDs).
+
+/// Keyboard input report (report ID 1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct KeyboardReport {
+    /// Modifier bitmap, see [`crate::action::MOD_LCTRL`] and friends.
+    pub mods: u8,
+    /// Up to six simultaneously pressed HID usages.
+    pub keys: [u8; 6],
+}
+
+/// Mouse input report (report ID 2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct MouseReport {
+    /// 1 = left, 2 = right, 4 = middle.
+    pub buttons: u8,
+    pub dx: i8,
+    pub dy: i8,
+    pub wheel: i8,
+}
+
+/// A report to be written to the HID interrupt endpoint.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Report {
+    Keyboard(KeyboardReport),
+    Mouse(MouseReport),
+}
+
+impl KeyboardReport {
+    pub const ID: u8 = 1;
+
+    /// `[report id, mods, reserved, key1..key6]`
+    pub const fn to_bytes(&self) -> [u8; 9] {
+        [
+            Self::ID,
+            self.mods,
+            0,
+            self.keys[0],
+            self.keys[1],
+            self.keys[2],
+            self.keys[3],
+            self.keys[4],
+            self.keys[5],
+        ]
+    }
+
+    /// True if no key and no modifier is pressed.
+    pub fn is_empty(&self) -> bool {
+        self.mods == 0 && self.keys == [0; 6]
+    }
+}
+
+impl MouseReport {
+    pub const ID: u8 = 2;
+
+    /// `[report id, buttons, dx, dy, wheel]`
+    pub const fn to_bytes(&self) -> [u8; 5] {
+        [
+            Self::ID,
+            self.buttons,
+            self.dx as u8,
+            self.dy as u8,
+            self.wheel as u8,
+        ]
+    }
+}
+
+/// HID report descriptor: keyboard (report ID 1) + mouse (report ID 2).
+pub const REPORT_DESCRIPTOR: &[u8] = &[
+    // ---- keyboard
+    0x05, 0x01, // Usage Page (Generic Desktop)
+    0x09, 0x06, // Usage (Keyboard)
+    0xA1, 0x01, // Collection (Application)
+    0x85, KeyboardReport::ID, //   Report ID (1)
+    0x05, 0x07, //   Usage Page (Keyboard/Keypad)
+    0x19, 0xE0, //   Usage Minimum (Keyboard Left Control)
+    0x29, 0xE7, //   Usage Maximum (Keyboard Right GUI)
+    0x15, 0x00, //   Logical Minimum (0)
+    0x25, 0x01, //   Logical Maximum (1)
+    0x75, 0x01, //   Report Size (1)
+    0x95, 0x08, //   Report Count (8)
+    0x81, 0x02, //   Input (Data, Variable, Absolute) -- modifiers
+    0x95, 0x01, //   Report Count (1)
+    0x75, 0x08, //   Report Size (8)
+    0x81, 0x01, //   Input (Constant) -- reserved byte
+    0x95, 0x06, //   Report Count (6)
+    0x75, 0x08, //   Report Size (8)
+    0x15, 0x00, //   Logical Minimum (0)
+    0x25, 0x65, //   Logical Maximum (101)
+    0x05, 0x07, //   Usage Page (Keyboard/Keypad)
+    0x19, 0x00, //   Usage Minimum (0)
+    0x29, 0x65, //   Usage Maximum (101)
+    0x81, 0x00, //   Input (Data, Array) -- six keycodes
+    0xC0, // End Collection
+    // ---- mouse
+    0x05, 0x01, // Usage Page (Generic Desktop)
+    0x09, 0x02, // Usage (Mouse)
+    0xA1, 0x01, // Collection (Application)
+    0x85, MouseReport::ID, //   Report ID (2)
+    0x09, 0x01, //   Usage (Pointer)
+    0xA1, 0x00, //   Collection (Physical)
+    0x05, 0x09, //     Usage Page (Button)
+    0x19, 0x01, //     Usage Minimum (1)
+    0x29, 0x03, //     Usage Maximum (3)
+    0x15, 0x00, //     Logical Minimum (0)
+    0x25, 0x01, //     Logical Maximum (1)
+    0x95, 0x03, //     Report Count (3)
+    0x75, 0x01, //     Report Size (1)
+    0x81, 0x02, //     Input (Data, Variable, Absolute) -- buttons
+    0x95, 0x01, //     Report Count (1)
+    0x75, 0x05, //     Report Size (5)
+    0x81, 0x03, //     Input (Constant) -- padding
+    0x05, 0x01, //     Usage Page (Generic Desktop)
+    0x09, 0x30, //     Usage (X)
+    0x09, 0x31, //     Usage (Y)
+    0x09, 0x38, //     Usage (Wheel)
+    0x15, 0x81, //     Logical Minimum (-127)
+    0x25, 0x7F, //     Logical Maximum (127)
+    0x75, 0x08, //     Report Size (8)
+    0x95, 0x03, //     Report Count (3)
+    0x81, 0x06, //     Input (Data, Variable, Relative)
+    0xC0, //   End Collection
+    0xC0, // End Collection
+];

@@ -15,6 +15,7 @@ docs/schematic.pdf       printable schematic
 tools/gen_lib.py         writes the project symbol lib + socket footprint
 tools/gen_sch.py         writes the schematic
 tools/gen_pcb.py         writes the PCB placement
+firmware/                Rust + embassy firmware: Miryoku over USB HID (§6)
 start_source/            pristine original files (do not edit)
 backup/rework1/          the previous (RP2040→nRF52, THT switch) attempt
 ```
@@ -172,22 +173,40 @@ Order **2 PCBs** for the two halves.
 
 ---
 
-## 6. Firmware (ZMK)
+## 6. Firmware — Rust + embassy, Miryoku over USB
 
-* Board: the XIAO nRF52840-compatible board matching your clone's bootloader
-  (`seeed_xiao_nrf52840` is the usual choice).
-* Shield matrix:
+`firmware/` implements the keyboard: a `no_std`/embassy nRF52840 firmware that
+speaks **USB HID (keyboard + mouse)** and implements the
+[Miryoku](https://github.com/manna-harbour/miryoku) layout
+(Colemak-DH base, home-row mods, thumb layer-taps, Nav / Mouse / Media / Num /
+Sym / Fun / Button, clipboard keys, mouse emulation).
+
+```sh
+cd firmware && ./build.sh          # -> dist/choc36-{left,right}.uf2
+```
+
+Flash by copying the `.uf2` onto the module's bootloader drive (double-tap
+reset, or hold Button + top inner-index key); `firmware/fw/memory.x` keeps the
+application at `0x27000` so the UF2/DFU bootloader stays intact.  Full details,
+layer maps and the deliberate single-half deviations from Miryoku are in
+`firmware/README.md`.
+
+Both halves run the same firmware (`--features right` for the right one) and
+each is an independent USB keyboard, so either half works on its own; the BLE
+split is not implemented yet.
+
+The matrix, for reference:
 
 ```c
 col-gpios = <&gpio0 2>, <&gpio0 3>, <&gpio0 28>, <&gpio0 29>, <&gpio0 4>;
 row-gpios = <&gpio1 12>, <&gpio1 13>, <&gpio1 14>, <&gpio1 15>;
-diode-direction = "col2row";
+diode-direction = "col2row";   /* anode on the switch/column, cathode on the row */
 ```
 
-* Split: `CONFIG_ZMK_SPLIT=y`, `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` on the
-  central half. **BLE only** — do not configure a wired split.
-* Key map: rows 0–2 are the finger rows, row 3 is the thumb row (columns 2, 3,
-  4).
+* Rows 0–2 are the finger rows, row 3 is the thumb row (columns 2, 3, 4).
+* Key map equivalent for ZMK: `firmware/core/src/tables.rs` holds the same
+  Miryoku data, generated from Miryoku's own `miryoku_layer_alternatives.h`
+  (`firmware/tools/gen_tables.py`).
 
 ---
 

@@ -1,0 +1,24 @@
+[package]
+name = "choc36-fw"
+version = "0.1.0"
+edition = "2021"
+description = "Miryoku USB keyboard firmware for the 3x5+3 split Choc half (MINI nRF52840, embassy)"
+license = "MIT OR Apache-2.0"
+
+[features]
+# Build the right half.  The default is the left half.
+right = []
+
+[dependencies]
+miryoku-core = { path = "../core" }
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-nrf = { version = "0.11", features = ["nrf52840", "time-driver-rtc1", "unstable-pac"] }
+embassy-time = { version = "0.5", features = ["tick-hz-32_768"] }
+embassy-usb = { version = "0.6", default-features = false }
+embassy-sync = "0.8"
+embassy-futures = "0.1"
+cortex-m = { version = "0.7", features = ["inline-asm", "critical-section-single-core"] }
+cortex-m-rt = "0.7"
+defmt = "1"
+defmt-rtt = "1"
+panic-probe = { version = "1", features = ["print-defmt"] }

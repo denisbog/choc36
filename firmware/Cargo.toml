@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["core", "fw"]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2

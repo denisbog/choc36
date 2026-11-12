@@ -1,0 +1,282 @@
+//! Behaviour tests for the Miryoku engine.
+//!
+//! These run on the host (`cargo test -p miryoku-core`) and encode the layout
+//! contract documented in `firmware/README.md`.
+
+use miryoku_core::engine::{TAPPING_TERM_MS, MOUSE_REPEAT_MS, MOUSE_STEP};
+use miryoku_core::keymap::{COLS, Layer, Side, THUMB_COLS};
+use miryoku_core::{Engine, KeyboardReport, Report};
+
+// HID usages used by the tests.
+const A: u8 = 0x04;
+const H: u8 = 0x0B;
+const J: u8 = 0x0D;
+const Q: u8 = 0x14;
+const S: u8 = 0x16;
+const N7: u8 = 0x24;
+const LEFT: u8 = 0x50;
+const RIGHT: u8 = 0x4F;
+const UP: u8 = 0x52;
+const ESC: u8 = 0x29;
+const SPACE: u8 = 0x2C;
+
+const MOD_LGUI: u8 = 0x08;
+const MOD_LSFT: u8 = 0x02;
+
+/// Press and release a key inside one "instant" and return the queued
+/// keyboard reports.
+fn tap(e: &mut Engine, now: u32, row: usize, col: usize) -> Vec<KeyboardReport> {
+    e.key(now, row, col, true);
+    e.key(now + 5, row, col, false);
+    keyboard_reports(e)
+}
+
+fn keyboard_reports(e: &mut Engine) -> Vec<KeyboardReport> {
+    let mut out = Vec::new();
+    while let Some(r) = e.next_report() {
+        if let Report::Keyboard(k) = r {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// The last keyboard report of the queue, or the empty report if nothing was
+/// queued.
+fn last(e: &mut Engine) -> KeyboardReport {
+    keyboard_reports(e).pop().unwrap_or_default()
+}
+
+fn thumb(e: &mut Engine, now: u32, which: usize, pressed: bool) {
+    e.key(now, 3, THUMB_COLS[which], pressed);
+}
+
+fn new(side: Side) -> Engine {
+    Engine::new(side)
+}
+
+#[test]
+fn base_layer_is_colemak_dh() {
+    let mut e = new(Side::Left);
+    // left hand top row: Q W F P B
+    let top = tap(&mut e, 0, 0, 0);
+    assert_eq!(top[0].keys[0], Q);
+    // right hand pinky of the top row is the apostrophe
+    let mut e = new(Side::Right);
+    let r = tap(&mut e, 0, 0, 0);
+    assert_eq!(r[0].keys[0], 0x34); // ' (SQT)
+    // ... and the right hand inner index of the top row is J
+    let r = tap(&mut e, 0, 0, 4);
+    assert_eq!(r[0].keys[0], J);
+}
+
+#[test]
+fn tap_of_dual_role_key_emits_the_key() {
+    let mut e = new(Side::Left);
+    let reports = tap(&mut e, 0, 1, 0); // A (mod-tap super)
+    assert_eq!(reports.len(), 2, "expected press + release reports");
+    assert_eq!(reports[0].keys[0], A);
+    assert_eq!(reports[0].mods, 0);
+    assert!(reports[1].is_empty());
+    assert_eq!(e.layer(), Layer::Base);
+}
+
+#[test]
+fn home_row_mod_holds_after_tapping_term() {
+    let mut e = new(Side::Left);
+    e.key(0, 1, 2, true); // S = ctrl
+    e.tick(TAPPING_TERM_MS);
+    // Ctrl is down on its own...
+    assert_eq!(e.keyboard().mods, 0x01);
+    // ...and the next key is chorded with it.
+    let r = tap(&mut e, TAPPING_TERM_MS + 10, 1, 1); // H (colemak-dh: right hand? no, left home row col 1 = R)
+    assert_eq!(r[0].mods, 0x01);
+    e.key(TAPPING_TERM_MS + 20, 1, 2, false);
+    assert_eq!(last(&mut e).mods, 0);
+}
+
+#[test]
+fn fast_roll_does_not_trigger_the_modifier() {
+    // Press S, press A before the tapping term, release both: both are tapped.
+    let mut e = new(Side::Left);
+    e.key(0, 1, 2, true); // S (ctrl mod-tap)
+    let r = tap(&mut e, 40, 0, 0); // Q while S is still held
+    assert_eq!(r[0].mods, 0, "interrupt must not activate the modifier");
+    assert_eq!(r[0].keys[0], Q);
+    e.key(60, 1, 2, false);
+    // The S tap is emitted on release: one report with S, one empty one.
+    let r = keyboard_reports(&mut e);
+    let tap = r[r.len() - 2];
+    assert_eq!(tap.keys[0], S);
+    assert_eq!(tap.mods, 0);
+    assert!(r.last().unwrap().is_empty());
+}
+
+#[test]
+fn thumb_hold_selects_nav_and_layer_keys_follow() {
+    let mut e = new(Side::Left);
+    thumb(&mut e, 0, 1, true); // middle thumb = Nav
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+    // Nav view is the right-hand table: home row col 0 is Right, col 1 Up.
+    assert_eq!(tap(&mut e, 210, 1, 0)[0].keys[0], RIGHT);
+    assert_eq!(tap(&mut e, 220, 1, 1)[0].keys[0], UP);
+    thumb(&mut e, 300, 1, false);
+    assert_eq!(e.layer(), Layer::Base);
+    assert_eq!(tap(&mut e, 320, 1, 0)[0].keys[0], A);
+}
+
+#[test]
+fn thumb_tap_is_its_base_key() {
+    let mut e = new(Side::Left);
+    let r = tap(&mut e, 0, 3, THUMB_COLS[1]); // Space
+    assert_eq!(r[0].keys[0], SPACE);
+    assert_eq!(e.layer(), Layer::Base);
+
+    let mut e = new(Side::Right);
+    let r = tap(&mut e, 0, 3, THUMB_COLS[0]); // Delete on the right half
+    assert_eq!(r[0].keys[0], 0x4C);
+
+    let mut e = new(Side::Left);
+    let r = tap(&mut e, 0, 3, THUMB_COLS[0]); // Esc on the left half
+    assert_eq!(r[0].keys[0], ESC);
+}
+
+#[test]
+fn number_layer_types_digits() {
+    let mut e = new(Side::Left);
+    thumb(&mut e, 0, 2, true); // inner thumb = Num
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Num);
+    // Miryoku numpad: top row inner-index column is 7.
+    assert_eq!(tap(&mut e, 210, 0, 1)[0].keys[0], N7);
+}
+
+#[test]
+fn symbols_layer_needs_shift() {
+    let mut e = new(Side::Left);
+    thumb(&mut e, 0, 0, true); // outer thumb = Sym
+    e.tick(TAPPING_TERM_MS);
+    let r = tap(&mut e, 210, 1, 0); // ':' = shift+semi
+    assert_eq!(r[0].keys[0], 0x33);
+    assert_eq!(r[0].mods, MOD_LSFT);
+}
+
+#[test]
+fn button_layer_reaches_the_other_three_layers() {
+    // Hold the bottom-outer pinky (Button), then the middle thumb = Media.
+    let mut e = new(Side::Left);
+    e.key(0, 2, 0, true);
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Button);
+    thumb(&mut e, 220, 1, true);
+    e.tick(220 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Media);
+    // Media view: home row = prev / vol- / vol+ / next.
+    assert_eq!(tap(&mut e, 430, 1, 1)[0].keys[0], 0x80); // volume up
+    thumb(&mut e, 460, 1, false);
+    assert_eq!(e.layer(), Layer::Button);
+    e.key(500, 2, 0, false);
+    assert_eq!(e.layer(), Layer::Base);
+}
+
+#[test]
+fn mouse_layer_moves_the_pointer() {
+    let mut e = new(Side::Left);
+    e.key(0, 2, 0, true); // Button
+    e.tick(TAPPING_TERM_MS);
+    thumb(&mut e, 210, 0, true); // outer thumb while Button = Mouse
+    e.tick(210 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Mouse);
+
+    keyboard_reports(&mut e);
+
+    e.key(430, 1, 0, true); // home row col 0 = mouse right
+    let mut moved = None;
+    while let Some(r) = e.next_report() {
+        if let Report::Mouse(m) = r {
+            moved = Some(m);
+        }
+    }
+    let m = moved.expect("mouse report");
+    assert_eq!(m.dx, MOUSE_STEP);
+
+    // Holding it repeats the motion.
+    e.tick(430 + MOUSE_REPEAT_MS);
+    let mut repeated = false;
+    while let Some(r) = e.next_report() {
+        if let Report::Mouse(m) = r {
+            repeated = m.dx == MOUSE_STEP;
+        }
+    }
+    assert!(repeated, "mouse movement must repeat while held");
+
+    e.key(500, 1, 0, false);
+    let mut stopped = false;
+    while let Some(r) = e.next_report() {
+        if let Report::Mouse(m) = r {
+            stopped = m.dx == 0;
+        }
+    }
+    assert!(stopped, "releasing must stop the motion");
+}
+
+#[test]
+fn bootloader_is_reached_from_the_button_layer() {
+    let mut e = new(Side::Left);
+    e.key(0, 2, 0, true); // Button
+    e.tick(TAPPING_TERM_MS);
+    e.key(220, 0, 4, true); // innermost top-row key
+    assert!(e.take_boot());
+    assert!(!e.take_boot(), "the flag clears");
+}
+
+#[test]
+fn every_layer_view_is_reachable() {
+    // Sanity check the documented access paths on both halves.
+    for side in [Side::Left, Side::Right] {
+        for (thumb_index, layer) in [(0, Layer::Sym), (1, Layer::Nav), (2, Layer::Num)] {
+            let mut e = new(side);
+            thumb(&mut e, 0, thumb_index, true);
+            e.tick(TAPPING_TERM_MS);
+            assert_eq!(e.layer(), layer);
+        }
+        for (thumb_index, layer) in [(0, Layer::Mouse), (1, Layer::Media), (2, Layer::Fun)] {
+            let mut e = new(side);
+            e.key(0, 2, 0, true);
+            e.tick(TAPPING_TERM_MS);
+            thumb(&mut e, 210, thumb_index, true);
+            e.tick(210 + TAPPING_TERM_MS);
+            assert_eq!(e.layer(), layer);
+        }
+    }
+}
+
+#[test]
+fn layer_holds_do_not_leak_between_presses() {
+    let mut e = new(Side::Left);
+    // Thumb down, tap a key, thumb up: back to base and nothing stuck.
+    thumb(&mut e, 0, 1, true);
+    tap(&mut e, 10, 1, 0);
+    thumb(&mut e, 20, 1, false);
+    assert_eq!(e.layer(), Layer::Base);
+    assert!(e.keyboard().is_empty());
+    assert_eq!(tap(&mut e, 30, 0, 1)[0].keys[0], 0x1A); // W again
+}
+
+#[test]
+fn shift_modifier_direction_pads_are_consistent() {
+    // Guards against a broken column mapping: col 0 is the pinky column on both
+    // hands, col 4 the inner index column.
+    let mut e = new(Side::Left);
+    assert_eq!(tap(&mut e, 0, 1, 4)[0].keys[0], 0x0A); // G
+    let mut e = new(Side::Right);
+    assert_eq!(tap(&mut e, 0, 1, 4)[0].keys[0], 0x10); // M
+    assert_eq!(COLS, 5);
+    assert_eq!(e.side(), Side::Right);
+    // HOME row mod bits come from Miryoku's mirrored mods.
+    let mut e = new(Side::Right);
+    e.key(0, 1, 0, true); // O = LGUI
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.keyboard().mods, MOD_LGUI);
+}
