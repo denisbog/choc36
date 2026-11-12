@@ -16,7 +16,7 @@
 //!   behaviour.
 
 use crate::action::{Action, MouseAction};
-use crate::keymap::{self, Layer, Side, COLS, NKEYS};
+use crate::keymap::{self, Layer, Mode, Side, COLS, NKEYS};
 use crate::report::{KeyboardReport, MouseReport, Report};
 
 /// How long a dual-function key must be held to become a hold, in ms.
@@ -57,9 +57,12 @@ enum KeyState {
 }
 
 /// Key event source -> HID reports.
+/// Both halves' key states live side by side: `hand * NKEYS + row * COLS + col`.
+const SLOTS: usize = 2 * NKEYS;
+
 pub struct Engine {
-    side: Side,
-    keys: [KeyState; NKEYS],
+    mode: Mode,
+    keys: [KeyState; SLOTS],
     layers: [Layer; LAYER_STACK],
     depth: usize,
     /// Modifiers held by `Action::Mod` keys.
@@ -82,12 +85,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(side: Side) -> Self {
+    pub fn new(mode: Mode) -> Self {
         let mut layers = [Layer::Base; LAYER_STACK];
         layers[0] = Layer::Base;
         Self {
-            side,
-            keys: [KeyState::Idle; NKEYS],
+            mode,
+            keys: [KeyState::Idle; SLOTS],
             layers,
             depth: 1,
             press_mods: 0,
@@ -108,8 +111,15 @@ impl Engine {
         }
     }
 
-    pub fn side(&self) -> Side {
-        self.side
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Switch between faithful Miryoku (both halves linked) and the single-half
+    /// mapping.  Keys that are held keep their function; new presses use the
+    /// new mode.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
     }
 
     /// Layer currently on top of the stack.
@@ -154,12 +164,12 @@ impl Engine {
 
     // ------------------------------------------------------------ events
 
-    /// A debounced matrix change.
-    pub fn key(&mut self, now_ms: u32, row: usize, col: usize, pressed: bool) {
+    /// A debounced matrix change from one half.
+    pub fn key(&mut self, now_ms: u32, hand: Side, row: usize, col: usize, pressed: bool) {
         if row >= keymap::ROWS || col >= COLS {
             return;
         }
-        let idx = row * COLS + col;
+        let idx = slot(hand, row, col);
         if pressed {
             self.press(now_ms, idx);
         } else {
@@ -167,9 +177,29 @@ impl Engine {
         }
     }
 
+    /// Release everything one half is holding, without emitting its tap
+    /// functions.  Used when a split peer disappears, and when switching mode.
+    pub fn release_hand(&mut self, hand: Side) {
+        for idx in 0..NKEYS {
+            let idx = hand as usize * NKEYS + idx;
+            match self.keys[idx] {
+                KeyState::Idle => {}
+                KeyState::Active(action) => {
+                    self.keys[idx] = KeyState::Idle;
+                    self.deactivate(action);
+                }
+                KeyState::Pending { .. } => self.keys[idx] = KeyState::Idle,
+                KeyState::Held(hold) => {
+                    self.keys[idx] = KeyState::Idle;
+                    self.release_hold(hold);
+                }
+            }
+        }
+    }
+
     /// Periodic tick: resolves tap-holds that timed out and repeats mouse motion.
     pub fn tick(&mut self, now_ms: u32) {
-        for idx in 0..NKEYS {
+        for idx in 0..SLOTS {
             if let KeyState::Pending { started, .. } = self.keys[idx] {
                 if now_ms.wrapping_sub(started) >= TAPPING_TERM_MS {
                     self.resolve_hold(now_ms, idx);
@@ -194,7 +224,7 @@ impl Engine {
     fn press(&mut self, now_ms: u32, idx: usize) {
         // Layer holds have to be in effect before the new key is looked up,
         // otherwise "hold nav, tap H" would emit H instead of Left.
-        for i in 0..NKEYS {
+        for i in 0..SLOTS {
             if i != idx {
                 if let KeyState::Pending {
                     hold: Hold::Layer(_), ..
@@ -205,7 +235,7 @@ impl Engine {
             }
         }
         if PERMISSIVE_HOLD {
-            for i in 0..NKEYS {
+            for i in 0..SLOTS {
                 if i != idx && matches!(self.keys[i], KeyState::Pending { .. }) {
                     self.resolve_hold(now_ms, i);
                 }
@@ -250,15 +280,7 @@ impl Engine {
             }
             KeyState::Held(hold) => {
                 self.keys[idx] = KeyState::Idle;
-                match hold {
-                    Hold::Mod(m) => {
-                        self.hold_mods &= !m;
-                        self.emit_keyboard();
-                    }
-                    Hold::Layer(l) => {
-                        self.pop_layer(l);
-                    }
-                }
+                self.release_hold(hold);
             }
         }
     }
@@ -282,11 +304,22 @@ impl Engine {
         }
     }
 
-    /// The `Button` layer repurposes the thumb keys as layer selectors for the
-    /// remaining Miryoku layers.
+    fn release_hold(&mut self, hold: Hold) {
+        match hold {
+            Hold::Mod(m) => {
+                self.hold_mods &= !m;
+                self.emit_keyboard();
+            }
+            Hold::Layer(l) => self.pop_layer(l),
+        }
+    }
+
+    /// Solo mode: the `Button` layer turns the thumb keys into layer selectors
+    /// for the remaining Miryoku layers.
     fn effective_layer(&self, idx: usize, nominal: Layer) -> Layer {
-        let (row, col) = (idx / COLS, idx % COLS);
+        let (_, hand, row, col) = split(idx);
         if keymap::is_thumb(row, col) && self.has_layer(Layer::Button) {
+            let _ = hand;
             keymap::THUMB_LAYER_BUTTON[keymap::thumb_index(col)]
         } else {
             nominal
@@ -294,18 +327,34 @@ impl Engine {
     }
 
     fn action_for(&self, idx: usize) -> Action {
-        let (row, col) = (idx / COLS, idx % COLS);
-        if keymap::is_thumb(row, col) {
-            let i = keymap::thumb_index(col);
-            return Action::Lt {
-                layer: keymap::THUMB_LAYER[i],
-                usage: keymap::THUMB_TAP[self.side as usize][i],
-            };
+        let (_, hand, row, col) = split(idx);
+        let layer = self.layer();
+        let thumb = keymap::is_thumb(row, col);
+        match self.mode {
+            Mode::Split => {
+                let table = layer.hand_table(hand);
+                if thumb {
+                    table.thumbs[keymap::thumb_index(col)]
+                } else if row < 3 {
+                    table.keys[row][col]
+                } else {
+                    Action::None // row 3 columns 0 and 1 are not wired
+                }
+            }
+            Mode::Solo(own) => {
+                if thumb {
+                    let i = keymap::thumb_index(col);
+                    Action::Lt {
+                        layer: keymap::THUMB_LAYER[i],
+                        usage: keymap::THUMB_TAP[own as usize][i],
+                    }
+                } else if row < 3 {
+                    layer.hand_table(layer.solo_view(own)).keys[row][col]
+                } else {
+                    Action::None
+                }
+            }
         }
-        if row >= 3 {
-            return Action::None; // row 3 columns 0 and 1 are not wired
-        }
-        keymap::Layer::table(self.layer(), self.side).keys[row][col]
     }
 
     // ------------------------------------------------------------ actions
@@ -442,6 +491,18 @@ impl Engine {
         self.queue[self.tail] = Some(report.into());
         self.tail = next;
     }
+}
+
+/// `idx` -> (slot, hand, row, col)
+const fn split(idx: usize) -> (usize, Side, usize, usize) {
+    let hand = if idx >= NKEYS { Side::Right } else { Side::Left };
+    let local = idx % NKEYS;
+    (idx, hand, local / COLS, local % COLS)
+}
+
+/// (hand, row, col) -> slot
+const fn slot(hand: Side, row: usize, col: usize) -> usize {
+    hand as usize * NKEYS + row * COLS + col
 }
 
 impl From<KeyboardReport> for Report {

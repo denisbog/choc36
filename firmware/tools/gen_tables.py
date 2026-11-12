@@ -198,11 +198,12 @@ def main():
     print("                   %s};" % ", ".join(mods))
     print("use crate::keymap::Layer;")
     print()
-    print("/// Three rows (top, home, bottom) x five columns (pinky .. inner index)")
-    print("/// of one hand.")
+    print("/// One hand: three rows (top, home, bottom) x five columns (pinky ..")
+    print("/// inner index), plus the three thumb keys outer .. inner.")
     print("#[derive(Clone, Copy)]")
     print("pub struct HandTable {")
     print("    pub keys: [[Action; 5]; 3],")
+    print("    pub thumbs: [Action; 3],")
     print("}")
     print()
     for layer, name in (("BASE", "BASE_COLEMAKDH"), ("NAV", "NAV"),
@@ -218,12 +219,23 @@ def main():
             if lname == layer:
                 left[row][col] = expr
                 right[row][col] = expr
-        for suffix, hand in (("LEFT", left), ("RIGHT", right)):
+        # Thumb row: left hand = entries 2,3,4, right hand = entries 7,6,5
+        # (Miryoku writes the right hand inner -> outer, our tables are
+        # outer -> inner on both hands).
+        thumbs_left = [bind(t) for t in toks[32:35]]
+        thumbs_right = [bind(t) for t in reversed(toks[35:38])]
+        for suffix, hand, thumbs in (("LEFT", left, thumbs_left),
+                                     ("RIGHT", right, thumbs_right)):
+            for (lname, row, col), expr in OVERRIDES.items():
+                if lname == layer:
+                    thumbs = [expr if i == col - 2 else t
+                              for i, t in enumerate(thumbs)]
             print("pub static %s_%s: HandTable = HandTable {" % (layer, suffix))
             print("    keys: [")
             for row in hand:
                 print("        [%s]," % ", ".join(row))
             print("    ],")
+            print("    thumbs: [%s]," % ", ".join(thumbs))
             print("};")
         print()
 

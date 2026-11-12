@@ -155,6 +155,27 @@ UNDO SDEL C+INS S+INS REDO     F12 F7 F8 F9 PSCRN            ·    ·    ·    �
 →W   ↑W   ↓W   ←W   ·          F10 F1 F2 F3 PAUSE           ·    ·    ·    ·    ·
 ```
 
+### Two engine modes: solo and split
+
+`miryoku_core` has both mappings, selected at runtime (`keymap::Mode`):
+
+| mode | mapping | when |
+|---|---|---|
+| `Mode::Solo(side)` | a half renders every layer with the hand that carries its functions, and its thumbs select `Sym`/`Nav`/`Num` (`+ Mouse`/`Media`/`Fun` with `Button` held) | one half on its own over USB |
+| `Mode::Split` | faithful Miryoku: each hand shows its own layer content and the thumbs are Miryoku's own (`Media`/`Nav`/`Mouse` left, `Fun`/`Num`/`Sym` right), so a thumb on one hand changes the *other* hand's keys | both halves linked |
+
+```rust
+let mut engine = Engine::new(Mode::Solo(Side::Left));
+engine.key(now_ms, Side::Left, row, col, pressed); // events are per hand
+engine.release_hand(Side::Right);                 // peer vanished
+engine.set_mode(Mode::Split);                     // peer connected
+```
+
+`cargo test` covers both modes (19 tests): Colemak-DH per hand, tap vs. hold,
+fast-roll safety, every thumb layer, `Button`, mouse, bootloader key, and in
+split mode cross-hand home-row mods (`Ctrl` on the left + a key on the right),
+per-hand layer content and peer-loss safety.
+
 ### Thumbs
 
 | thumb | tap (left / right) | hold |
@@ -192,6 +213,37 @@ leave a single half unable to reach navigation, numbers or symbols, so:
 Everything else — Colemak-DH alphas, mirrored home-row mods, clipboard keys,
 numpad/symbol/F-key placement, mouse movement and wheel — is Miryoku's own
 data, generated from upstream.
+
+## Bluetooth split (in progress)
+
+The PCB was designed for a BLE split, and the engine half of that is done
+(`Mode::Split`).  What is left is the radio:
+
+* **Stack choice (verified to build for `thumbv7em-none-eabihf`)**
+  `nrf-sdc` 0.4 (Nordic SoftDevice Controller + MPSL, closed-source libs fetched
+  by `nrf-sdc-sys`) on top of `trouble-host` 0.8.  MPSL/SDC take over
+  `RTC0`, `TIMER0`, `TEMP`, `RADIO`, `POWER_CLOCK`, `SWI0_EGU0`, some PPI
+  channels and `RNG` — none of which this firmware uses today (the time driver
+  is on `RTC1`, VBUS detection is software), so there is no conflict; the USBD
+  interrupt has to be moved to a lower priority than MPSL's.
+  The alternative, `nrf-softdevice` (S140 7.3.0 is already in flash below
+  `0x27000` with this bootloader), does the same job with a higher-level API.
+* **Link design** central/peripheral roles per half (`--features split-central`
+  / `split-peripheral`): the peripheral scans its matrix and notifies its 18-bit
+  key state (4-byte characteristic, notify only) whenever it changes; the
+  central diffs that state into engine events for the peripheral's hand, so no
+  event ordering or loss handling is needed beyond GATT's own reliability.
+* **Roles** the central half is the one plugged into the host (USB HID as
+  today); it starts in `Mode::Solo(SELF)`, switches to `Mode::Split` when the
+  peer connects and back to solo (releasing the peer's keys) when it drops.
+* **Verification plan** `bluetoothctl scan on` should show the peripheral
+  advertising a custom service; on the central, RTT logs show connect +
+  subscribe; then a key on the peripheral half must appear in `evtest` on the
+  central's USB HID.
+
+Blocked on hardware access to iterate: the CMSIS-DAP probe is currently
+unplugged, and the running firmware can only reach the UF2 bootloader via the
+`Button` + top-inner-index chord (no key soldering yet) or a double-tap reset.
 
 ## Boot details worth knowing
 

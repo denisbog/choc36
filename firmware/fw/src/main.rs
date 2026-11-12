@@ -40,7 +40,7 @@ use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass,
 use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
-use miryoku_core::keymap::{Side, COLS, ROWS};
+use miryoku_core::keymap::{Mode, Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
 use miryoku_core::{Engine, Report};
 
@@ -198,7 +198,7 @@ async fn main(_spawner: Spawner) {
         Input::new(p.P1_14, Pull::Down),
         Input::new(p.P1_15, Pull::Down),
     ];
-    let mut engine = Engine::new(SIDE);
+    let mut engine = Engine::new(Mode::Solo(SIDE));
     let usb_fut = async {
         usb.run().await;
     };
@@ -240,7 +240,7 @@ async fn main(_spawner: Spawner) {
                     if count[r][c] >= DEBOUNCE_SCANS {
                         count[r][c] = 0;
                         stable[r][c] = raw[r][c];
-                        engine.key(now_ms, r, c, raw[r][c]);
+                        engine.key(now_ms, SIDE, r, c, raw[r][c]);
                     }
                 }
             }

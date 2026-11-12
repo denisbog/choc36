@@ -1,18 +1,30 @@
-//! Which table a physical key maps to, and how the three thumb keys behave.
+//! Which table a physical key maps to, how the thumb keys behave, and which
+//! mode the engine runs in.
 
 use crate::tables::{self, HandTable};
 
 /// Matrix dimensions of one half (the PCB is 4 rows x 5 columns).
 pub const ROWS: usize = 4;
 pub const COLS: usize = 5;
-/// Keys wired on the PCB: 15 alpha keys + 3 thumbs.
+/// Keys wired on one half: 15 alpha keys + 3 thumbs.
 pub const NKEYS: usize = ROWS * COLS;
 
-/// Which half of the keyboard this firmware is built for.
+/// Which half of the keyboard this is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Left = 0,
     Right = 1,
+}
+
+/// How the engine maps keys to functions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Both halves are present and talk to each other: faithful Miryoku, where
+    /// a thumb on one hand changes the *other* hand's keys.
+    Split,
+    /// A single half on its own: each layer is rendered on this half's keys
+    /// (see [`Layer::solo_view`]) and the thumbs select the layers directly.
+    Solo(Side),
 }
 
 /// The Miryoku layers implemented by this firmware.
@@ -29,30 +41,42 @@ pub enum Layer {
 }
 
 impl Layer {
-    /// Hand table used to render this layer on a half.
-    /// Hand table used to render this layer on a half.
-    ///
-    /// The *base* and *button* layers are symmetric (both hands have the same
-    /// keys), the other layers only define functions for one hand in Miryoku:
-    /// `Nav`/`Mouse`/`Media` live on the right hand, `Num`/`Sym`/`Fun` on the
-    /// left.  A single half shows the hand that carries the functions, so both
-    /// halves type the same thing.
-    pub fn table(self, side: Side) -> &'static HandTable {
+    /// The table one hand uses for this layer (faithful Miryoku: both hands
+    /// have their own content on every layer).
+    pub fn hand_table(self, side: Side) -> &'static HandTable {
         match (self, side) {
             (Layer::Base, Side::Left) => &tables::BASE_LEFT,
             (Layer::Base, Side::Right) => &tables::BASE_RIGHT,
             (Layer::Button, Side::Left) => &tables::BUTTON_LEFT,
             (Layer::Button, Side::Right) => &tables::BUTTON_RIGHT,
-            (Layer::Nav, _) => &tables::NAV_RIGHT,
-            (Layer::Mouse, _) => &tables::MOUSE_RIGHT,
-            (Layer::Media, _) => &tables::MEDIA_RIGHT,
-            (Layer::Num, _) => &tables::NUM_LEFT,
-            (Layer::Sym, _) => &tables::SYM_LEFT,
-            (Layer::Fun, _) => &tables::FUN_LEFT,
+            (Layer::Nav, Side::Left) => &tables::NAV_LEFT,
+            (Layer::Nav, Side::Right) => &tables::NAV_RIGHT,
+            (Layer::Mouse, Side::Left) => &tables::MOUSE_LEFT,
+            (Layer::Mouse, Side::Right) => &tables::MOUSE_RIGHT,
+            (Layer::Media, Side::Left) => &tables::MEDIA_LEFT,
+            (Layer::Media, Side::Right) => &tables::MEDIA_RIGHT,
+            (Layer::Num, Side::Left) => &tables::NUM_LEFT,
+            (Layer::Num, Side::Right) => &tables::NUM_RIGHT,
+            (Layer::Sym, Side::Left) => &tables::SYM_LEFT,
+            (Layer::Sym, Side::Right) => &tables::SYM_RIGHT,
+            (Layer::Fun, Side::Left) => &tables::FUN_LEFT,
+            (Layer::Fun, Side::Right) => &tables::FUN_RIGHT,
+        }
+    }
+
+    /// Which hand's table a *single half* shows for this layer.
+    ///
+    /// Miryoku only gives the useful keys of `Nav`/`Mouse`/`Media` to the right
+    /// hand and of `Num`/`Sym`/`Fun` to the left, so a lone half renders every
+    /// layer with the hand that carries its functions.
+    pub fn solo_view(self, own: Side) -> Side {
+        match self {
+            Layer::Base | Layer::Button => own,
+            Layer::Nav | Layer::Mouse | Layer::Media => Side::Right,
+            Layer::Num | Layer::Sym | Layer::Fun => Side::Left,
         }
     }
 }
-
 
 /// Thumb keys, in matrix column order (2 = outermost, 4 = innermost).
 pub const THUMB_COLS: [usize; 3] = [2, 3, 4];
@@ -64,17 +88,16 @@ pub const THUMB_TAP: [[u8; 3]; 2] = [
     [0x4C, 0x2A, 0x28], // right
 ];
 
-/// Layer held by each thumb key (outer -> inner) while no layer is active.
+/// Layer held by each thumb key (outer -> inner) in **solo** mode.
 ///
-/// This is the one deliberate deviation from Miryoku: on a single half the
-/// thumb assignments of both hands are merged so that either half can reach
-/// navigation, numbers and symbols.  Miryoku puts `Media`/`Nav`/`Mouse` on the
-/// left thumb cluster and `Fun`/`Num`/`Sym` on the right; here both halves use
-/// `Sym`/`Nav`/`Num`.
+/// This is the one deliberate deviation from Miryoku: a single half has to
+/// reach every layer with its own keys, so the thumb assignments of both hands
+/// are merged.  In split mode the thumb actions come from the layer tables and
+/// are exactly Miryoku's.
 pub const THUMB_LAYER: [Layer; 3] = [Layer::Sym, Layer::Nav, Layer::Num];
 
-/// Layer held by each thumb key while the `Button` layer is held, giving access
-/// to the remaining Miryoku layers (`Fun`, `Media`, `Mouse`).
+/// Layer held by each thumb key while the `Button` layer is held (solo mode),
+/// which reaches the remaining Miryoku layers.
 pub const THUMB_LAYER_BUTTON: [Layer; 3] = [Layer::Mouse, Layer::Media, Layer::Fun];
 
 /// True for the three thumb positions in the matrix.

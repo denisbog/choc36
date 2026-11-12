@@ -8,11 +8,12 @@ use crate::action::{boot, ck, k, lay, lt, modk, mse, mt, none, sk, ssk, Action, 
                    MOD_LALT, MOD_LCTRL, MOD_LGUI, MOD_LSFT, MOD_RALT, MOD_RCTRL, MOD_RGUI, MOD_RSFT};
 use crate::keymap::Layer;
 
-/// Three rows (top, home, bottom) x five columns (pinky .. inner index)
-/// of one hand.
+/// One hand: three rows (top, home, bottom) x five columns (pinky ..
+/// inner index), plus the three thumb keys outer .. inner.
 #[derive(Clone, Copy)]
 pub struct HandTable {
     pub keys: [[Action; 5]; 3],
+    pub thumbs: [Action; 3],
 }
 
 pub static BASE_LEFT: HandTable = HandTable {
@@ -21,6 +22,7 @@ pub static BASE_LEFT: HandTable = HandTable {
         [mt(MOD_LGUI, 0x04), mt(MOD_LALT, 0x15), mt(MOD_LCTRL, 0x16), mt(MOD_LSFT, 0x17), k(0x0A)],
         [lt(Layer::Button, 0x1D), mt(MOD_RALT, 0x1B), k(0x06), k(0x07), k(0x19)],
     ],
+    thumbs: [lt(Layer::Media, 0x29), lt(Layer::Nav, 0x2C), lt(Layer::Mouse, 0x2B)],
 };
 pub static BASE_RIGHT: HandTable = HandTable {
     keys: [
@@ -28,6 +30,7 @@ pub static BASE_RIGHT: HandTable = HandTable {
         [mt(MOD_LGUI, 0x12), mt(MOD_LALT, 0x0C), mt(MOD_LCTRL, 0x08), mt(MOD_LSFT, 0x11), k(0x10)],
         [lt(Layer::Button, 0x38), mt(MOD_RALT, 0x37), k(0x36), k(0x0B), k(0x0E)],
     ],
+    thumbs: [lt(Layer::Fun, 0x4C), lt(Layer::Num, 0x2A), lt(Layer::Sym, 0x28)],
 };
 
 pub static NAV_LEFT: HandTable = HandTable {
@@ -36,6 +39,7 @@ pub static NAV_LEFT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 pub static NAV_RIGHT: HandTable = HandTable {
     keys: [
@@ -43,6 +47,7 @@ pub static NAV_RIGHT: HandTable = HandTable {
         [k(0x4F), k(0x52), k(0x51), k(0x50), none()],
         [k(0x4D), k(0x4B), k(0x4E), k(0x4A), k(0x49)],
     ],
+    thumbs: [k(0x4C), k(0x2A), k(0x28)],
 };
 
 pub static MOUSE_LEFT: HandTable = HandTable {
@@ -51,6 +56,7 @@ pub static MOUSE_LEFT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 pub static MOUSE_RIGHT: HandTable = HandTable {
     keys: [
@@ -58,6 +64,7 @@ pub static MOUSE_RIGHT: HandTable = HandTable {
         [mse(MouseAction::MoveRight), mse(MouseAction::MoveUp), mse(MouseAction::MoveDown), mse(MouseAction::MoveLeft), none()],
         [mse(MouseAction::WheelRight), mse(MouseAction::WheelUp), mse(MouseAction::WheelDown), mse(MouseAction::WheelLeft), none()],
     ],
+    thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), mse(MouseAction::Btn(2))],
 };
 
 pub static MEDIA_LEFT: HandTable = HandTable {
@@ -66,6 +73,7 @@ pub static MEDIA_LEFT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 pub static MEDIA_RIGHT: HandTable = HandTable {
     keys: [
@@ -73,6 +81,7 @@ pub static MEDIA_RIGHT: HandTable = HandTable {
         [k(0xB5), k(0x80), k(0x81), k(0xB6), none()],
         [none(), none(), none(), none(), none()],
     ],
+    thumbs: [k(0x7F), k(0xCD), k(0xB7)],
 };
 
 pub static NUM_LEFT: HandTable = HandTable {
@@ -81,6 +90,7 @@ pub static NUM_LEFT: HandTable = HandTable {
         [k(0x33), k(0x21), k(0x22), k(0x23), k(0x2E)],
         [k(0x35), k(0x1E), k(0x1F), k(0x20), k(0x31)],
     ],
+    thumbs: [k(0x37), k(0x27), k(0x2D)],
 };
 pub static NUM_RIGHT: HandTable = HandTable {
     keys: [
@@ -88,6 +98,7 @@ pub static NUM_RIGHT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 
 pub static SYM_LEFT: HandTable = HandTable {
@@ -96,6 +107,7 @@ pub static SYM_LEFT: HandTable = HandTable {
         [sk(0x33), sk(0x21), sk(0x22), sk(0x23), sk(0x2E)],
         [sk(0x35), sk(0x1E), sk(0x1F), sk(0x20), sk(0x31)],
     ],
+    thumbs: [sk(0x26), sk(0x27), sk(0x2D)],
 };
 pub static SYM_RIGHT: HandTable = HandTable {
     keys: [
@@ -103,6 +115,7 @@ pub static SYM_RIGHT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 
 pub static FUN_LEFT: HandTable = HandTable {
@@ -111,6 +124,7 @@ pub static FUN_LEFT: HandTable = HandTable {
         [k(0x44), k(0x3D), k(0x3E), k(0x3F), k(0x47)],
         [k(0x43), k(0x3A), k(0x3B), k(0x3C), k(0x48)],
     ],
+    thumbs: [k(0x65), k(0x2C), k(0x2B)],
 };
 pub static FUN_RIGHT: HandTable = HandTable {
     keys: [
@@ -118,6 +132,7 @@ pub static FUN_RIGHT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [none(), modk(MOD_RALT), none(), none(), none()],
     ],
+    thumbs: [none(), none(), none()],
 };
 
 pub static BUTTON_LEFT: HandTable = HandTable {
@@ -126,6 +141,7 @@ pub static BUTTON_LEFT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
     ],
+    thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), boot()],
 };
 pub static BUTTON_RIGHT: HandTable = HandTable {
     keys: [
@@ -133,5 +149,6 @@ pub static BUTTON_RIGHT: HandTable = HandTable {
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
     ],
+    thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), boot()],
 };
 

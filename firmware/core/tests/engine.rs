@@ -4,7 +4,7 @@
 //! contract documented in `firmware/README.md`.
 
 use miryoku_core::engine::{TAPPING_TERM_MS, MOUSE_REPEAT_MS, MOUSE_STEP};
-use miryoku_core::keymap::{COLS, Layer, Side, THUMB_COLS};
+use miryoku_core::keymap::{COLS, Layer, Mode, Side, THUMB_COLS};
 use miryoku_core::{Engine, KeyboardReport, Report};
 
 // HID usages used by the tests.
@@ -26,8 +26,8 @@ const MOD_LSFT: u8 = 0x02;
 /// Press and release a key inside one "instant" and return the queued
 /// keyboard reports.
 fn tap(e: &mut Engine, now: u32, row: usize, col: usize) -> Vec<KeyboardReport> {
-    e.key(now, row, col, true);
-    e.key(now + 5, row, col, false);
+    press(e, now, row, col, true);
+    press(e, now + 5, row, col, false);
     keyboard_reports(e)
 }
 
@@ -48,11 +48,25 @@ fn last(e: &mut Engine) -> KeyboardReport {
 }
 
 fn thumb(e: &mut Engine, now: u32, which: usize, pressed: bool) {
-    e.key(now, 3, THUMB_COLS[which], pressed);
+    press(e, now, 3, THUMB_COLS[which], pressed);
 }
 
 fn new(side: Side) -> Engine {
-    Engine::new(side)
+    Engine::new(Mode::Solo(side))
+}
+
+fn new_split() -> Engine {
+    Engine::new(Mode::Split)
+}
+
+/// Press/release a key on the half this (solo) engine belongs to; for split
+/// engines the default hand is the left one.
+fn press(e: &mut Engine, now: u32, row: usize, col: usize, down: bool) {
+    let hand = match e.mode() {
+        Mode::Solo(side) => side,
+        Mode::Split => Side::Left,
+    };
+    e.key(now, hand, row, col, down);
 }
 
 #[test]
@@ -84,14 +98,14 @@ fn tap_of_dual_role_key_emits_the_key() {
 #[test]
 fn home_row_mod_holds_after_tapping_term() {
     let mut e = new(Side::Left);
-    e.key(0, 1, 2, true); // S = ctrl
+    press(&mut e, 0, 1, 2, true); // S = ctrl
     e.tick(TAPPING_TERM_MS);
     // Ctrl is down on its own...
     assert_eq!(e.keyboard().mods, 0x01);
     // ...and the next key is chorded with it.
     let r = tap(&mut e, TAPPING_TERM_MS + 10, 1, 1); // H (colemak-dh: right hand? no, left home row col 1 = R)
     assert_eq!(r[0].mods, 0x01);
-    e.key(TAPPING_TERM_MS + 20, 1, 2, false);
+    press(&mut e, TAPPING_TERM_MS + 20, 1, 2, false);
     assert_eq!(last(&mut e).mods, 0);
 }
 
@@ -99,11 +113,11 @@ fn home_row_mod_holds_after_tapping_term() {
 fn fast_roll_does_not_trigger_the_modifier() {
     // Press S, press A before the tapping term, release both: both are tapped.
     let mut e = new(Side::Left);
-    e.key(0, 1, 2, true); // S (ctrl mod-tap)
+    press(&mut e, 0, 1, 2, true); // S (ctrl mod-tap)
     let r = tap(&mut e, 40, 0, 0); // Q while S is still held
     assert_eq!(r[0].mods, 0, "interrupt must not activate the modifier");
     assert_eq!(r[0].keys[0], Q);
-    e.key(60, 1, 2, false);
+    press(&mut e, 60, 1, 2, false);
     // The S tap is emitted on release: one report with S, one empty one.
     let r = keyboard_reports(&mut e);
     let tap = r[r.len() - 2];
@@ -166,7 +180,7 @@ fn symbols_layer_needs_shift() {
 fn button_layer_reaches_the_other_three_layers() {
     // Hold the bottom-outer pinky (Button), then the middle thumb = Media.
     let mut e = new(Side::Left);
-    e.key(0, 2, 0, true);
+    press(&mut e, 0, 2, 0, true);
     e.tick(TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Button);
     thumb(&mut e, 220, 1, true);
@@ -176,14 +190,14 @@ fn button_layer_reaches_the_other_three_layers() {
     assert_eq!(tap(&mut e, 430, 1, 1)[0].keys[0], 0x80); // volume up
     thumb(&mut e, 460, 1, false);
     assert_eq!(e.layer(), Layer::Button);
-    e.key(500, 2, 0, false);
+    press(&mut e, 500, 2, 0, false);
     assert_eq!(e.layer(), Layer::Base);
 }
 
 #[test]
 fn mouse_layer_moves_the_pointer() {
     let mut e = new(Side::Left);
-    e.key(0, 2, 0, true); // Button
+    press(&mut e, 0, 2, 0, true); // Button
     e.tick(TAPPING_TERM_MS);
     thumb(&mut e, 210, 0, true); // outer thumb while Button = Mouse
     e.tick(210 + TAPPING_TERM_MS);
@@ -191,7 +205,7 @@ fn mouse_layer_moves_the_pointer() {
 
     keyboard_reports(&mut e);
 
-    e.key(430, 1, 0, true); // home row col 0 = mouse right
+    press(&mut e, 430, 1, 0, true); // home row col 0 = mouse right
     let mut moved = None;
     while let Some(r) = e.next_report() {
         if let Report::Mouse(m) = r {
@@ -211,7 +225,7 @@ fn mouse_layer_moves_the_pointer() {
     }
     assert!(repeated, "mouse movement must repeat while held");
 
-    e.key(500, 1, 0, false);
+    press(&mut e, 500, 1, 0, false);
     let mut stopped = false;
     while let Some(r) = e.next_report() {
         if let Report::Mouse(m) = r {
@@ -224,9 +238,9 @@ fn mouse_layer_moves_the_pointer() {
 #[test]
 fn bootloader_is_reached_from_the_button_layer() {
     let mut e = new(Side::Left);
-    e.key(0, 2, 0, true); // Button
+    press(&mut e, 0, 2, 0, true); // Button
     e.tick(TAPPING_TERM_MS);
-    e.key(220, 0, 4, true); // innermost top-row key
+    press(&mut e, 220, 0, 4, true); // innermost top-row key
     assert!(e.take_boot());
     assert!(!e.take_boot(), "the flag clears");
 }
@@ -243,7 +257,7 @@ fn every_layer_view_is_reachable() {
         }
         for (thumb_index, layer) in [(0, Layer::Mouse), (1, Layer::Media), (2, Layer::Fun)] {
             let mut e = new(side);
-            e.key(0, 2, 0, true);
+            press(&mut e, 0, 2, 0, true);
             e.tick(TAPPING_TERM_MS);
             thumb(&mut e, 210, thumb_index, true);
             e.tick(210 + TAPPING_TERM_MS);
@@ -273,10 +287,104 @@ fn shift_modifier_direction_pads_are_consistent() {
     let mut e = new(Side::Right);
     assert_eq!(tap(&mut e, 0, 1, 4)[0].keys[0], 0x10); // M
     assert_eq!(COLS, 5);
-    assert_eq!(e.side(), Side::Right);
+    assert_eq!(e.mode(), Mode::Solo(Side::Right));
     // HOME row mod bits come from Miryoku's mirrored mods.
     let mut e = new(Side::Right);
-    e.key(0, 1, 0, true); // O = LGUI
+    press(&mut e, 0, 1, 0, true); // O = LGUI
     e.tick(TAPPING_TERM_MS);
     assert_eq!(e.keyboard().mods, MOD_LGUI);
+}
+
+// ---------------------------------------------------------------- split mode
+
+/// Press/release on a specific half.
+fn press_on(e: &mut Engine, now: u32, hand: Side, row: usize, col: usize, down: bool) {
+    e.key(now, hand, row, col, down);
+}
+
+fn tap_on(e: &mut Engine, now: u32, hand: Side, row: usize, col: usize) -> Vec<KeyboardReport> {
+    press_on(e, now, hand, row, col, true);
+    press_on(e, now + 5, hand, row, col, false);
+    keyboard_reports(e)
+}
+
+#[test]
+fn split_thumb_taps_and_layers_are_faithful_miryoku() {
+    // Miryoku's own thumb assignment: left Esc/Spc/Tab -> Media/Nav/Mouse,
+    // right Del/Bspc/Ret -> Fun/Num/Sym.
+    let mut e = new_split();
+    assert_eq!(tap_on(&mut e, 0, Side::Left, 3, 3)[0].keys[0], SPACE);
+    assert_eq!(tap_on(&mut e, 10, Side::Right, 3, 3)[0].keys[0], 0x2A); // bspc
+
+    press_on(&mut e, 20, Side::Left, 3, 3, true); // hold Space = Nav
+    e.tick(20 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+    // The *other* hand gets the arrows...
+    assert_eq!(tap_on(&mut e, 300, Side::Right, 1, 1)[0].keys[0], UP);
+    assert_eq!(tap_on(&mut e, 310, Side::Right, 1, 3)[0].keys[0], LEFT);
+    // ...and the holding hand gets the feature column (Boot on the top pinky).
+    press_on(&mut e, 320, Side::Left, 0, 0, true);
+    assert!(e.take_boot());
+}
+
+#[test]
+fn split_home_row_mod_chords_across_hands() {
+    // The point of a split: hold Ctrl on the left, type on the right.
+    let mut e = new_split();
+    press_on(&mut e, 0, Side::Left, 1, 2, true); // S = ctrl mod-tap
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.keyboard().mods, 0x01);
+    keyboard_reports(&mut e); // drop the "ctrl down" report
+    let r = tap_on(&mut e, 220, Side::Right, 1, 4); // M on the right home row
+    assert_eq!(r[0].mods, 0x01, "ctrl must apply across the split");
+    assert_eq!(r[0].keys[0], 0x10);
+    press_on(&mut e, 300, Side::Left, 1, 2, false);
+    assert_eq!(last(&mut e).mods, 0);
+}
+
+#[test]
+fn split_layers_are_independent_per_hand() {
+    // Holding Num with the right thumb gives digits on the left hand, while the
+    // right hand keeps its base alphas' mod-taps.
+    let mut e = new_split();
+    press_on(&mut e, 0, Side::Right, 3, 3, true); // middle right thumb = Num
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Num);
+    keyboard_reports(&mut e);
+    assert_eq!(tap_on(&mut e, 220, Side::Left, 0, 1)[0].keys[0], N7);
+    // Right hand on the Num layer gets the single mods: home row is
+    // LGUI LALT LCTRL LSHFT (pinky .. index).
+    let r = tap_on(&mut e, 240, Side::Right, 1, 0);
+    assert_eq!(r[0].mods, MOD_LGUI);
+}
+
+#[test]
+fn split_peer_disappearing_releases_its_keys() {
+    let mut e = new_split();
+    press_on(&mut e, 0, Side::Right, 0, 0, true); // ' held on the right
+    assert_eq!(e.keyboard().keys[0], 0x34);
+    e.release_hand(Side::Right);
+    assert!(e.keyboard().is_empty(), "no stuck keys after a peer vanishes");
+}
+
+#[test]
+fn mode_switch_keeps_the_local_half_usable() {
+    // A central half starts solo (host may be alone) and switches to split when
+    // the peer connects.
+    let mut e = new(Side::Left);
+    press_on(&mut e, 0, Side::Left, 3, 3, true); // Space -> Nav (solo mapping)
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+    // In solo mode the half's own home row gives arrows...
+    assert_eq!(tap_on(&mut e, 220, Side::Left, 1, 0)[0].keys[0], RIGHT);
+    press_on(&mut e, 300, Side::Left, 3, 3, false);
+
+    // ...after the peer connects the same thumb shows faithful Miryoku: the
+    // left hand keeps its own (feature/mod) table.
+    e.set_mode(Mode::Split);
+    press_on(&mut e, 400, Side::Left, 3, 3, true);
+    e.tick(400 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+    let r = tap_on(&mut e, 700, Side::Left, 1, 0);
+    assert_eq!(r[0].mods, MOD_LGUI, "left hand on Nav = mods, not arrows");
 }
