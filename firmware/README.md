@@ -253,9 +253,10 @@ bluetoothctl connect <addr>          # subscribes to the input reports
 sudo evtest /dev/input/eventX        # keys should arrive here
 ```
 
-The BLE build was compile-verified for both halves; it has **not been run on
-hardware yet** (the SWD probe was unplugged and the UF2 bootloader can only be
-reached with a key chord or a double-tap reset at that point).
+On hardware the stack comes up and the HID service is discovered, but the link
+drops right after service discovery — see [`TASKS.md`](TASKS.md) for the state,
+the hypotheses to try next and the DFU checklist used for every firmware
+change.
 
 ## Bluetooth split (future)
 
