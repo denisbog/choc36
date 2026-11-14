@@ -160,42 +160,30 @@ unsafe impl Logger for UsbLogger {
 }
 
 /// Drain queued frames into the CDC-ACM IN endpoint.
+///
+/// Deliberately never waits for the endpoint to become enabled: a host that
+/// closes the port (or a suspended hub port) used to leave this future parked in
+/// `wait_connection()` forever, which silently killed all further logging — the
+/// frames piled up in the queue and were dropped.  Writes now time out and the
+/// frame is dropped instead, so logging resumes by itself as soon as the host
+/// reads again.
 pub async fn run<'d, D: Driver<'d>>(tx: Sender<'d, D>) {
     let mut tx = tx;
     let packet = tx.max_packet_size() as usize;
     loop {
-        tx.wait_connection().await;
-        loop {
-            let frame = QUEUE.receive().await;
-            let len = frame.len as usize;
-            let mut off = 0;
-            let mut lost = false;
-            while off < len {
-                let end = (off + packet).min(len);
-                // A host that opened the port but stopped reading would block
-                // here forever, and then no further logs would ever appear.
-                // Give up on the frame instead: the next one is dropped by the
-                // queue if the port is really gone.
-                match embassy_time::with_timeout(
-                    embassy_time::Duration::from_millis(250),
-                    tx.write_packet(&frame.buf[off..end]),
-                )
-                .await
-                {
-                    Ok(Ok(())) => off = end,
-                    Ok(Err(_)) => {
-                        lost = true; // endpoint disabled
-                        break;
-                    }
-                    Err(_) => {
-                        // Timed out: drop the rest of this frame.
-                        defmt::debug!("log: host is not draining the serial port");
-                        break;
-                    }
-                }
-            }
-            if lost {
-                break; // wait for the host to come back
+        let frame = QUEUE.receive().await;
+        let len = frame.len as usize;
+        let mut off = 0;
+        while off < len {
+            let end = (off + packet).min(len);
+            match embassy_time::with_timeout(
+                embassy_time::Duration::from_millis(100),
+                tx.write_packet(&frame.buf[off..end]),
+            )
+            .await
+            {
+                Ok(Ok(())) => off = end,
+                Ok(Err(_)) | Err(_) => break, // endpoint gone or host not reading
             }
         }
     }

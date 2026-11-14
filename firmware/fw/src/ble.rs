@@ -19,6 +19,7 @@ use embassy_nrf::mode::Async;
 use embassy_nrf::{bind_interrupts, peripherals, rng, Peri};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::mutex::Mutex;
 use nrf_mpsl::Flash;
 use nrf_sdc::mpsl;
 use nrf_sdc::{self as sdc};
@@ -363,6 +364,9 @@ pub async fn run(
         Ok(None) => info!("BLE: no stored bond"),
         Err(_) => warn!("BLE: bond store unreadable"),
     }
+    // The bond store is shared: up to two centrals can be connected at once.
+    let storage: Mutex<CriticalSectionRawMutex, BondStorage<'static>> = Mutex::new(map_storage);
+
     let mut peripheral = stack.peripheral();
     let server = unwrap!(Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
         name,
@@ -381,64 +385,95 @@ pub async fn run(
     }
 
     loop {
-        match advertise(name, &mut peripheral, &server).await {
-            Ok(conn) => {
-                // A central is either the HID host or the other half.  We do not
-                // guess from the address: whoever subscribes to the split
-                // characteristic is the peer, and that muting is what suppresses
-                // our own HID output for it (see `split_serve`).
-                info!("BLE: central connected");
-                // Accept bonding, so the central's key can be kept and the link
-                // can be encrypted.
+        // Accept a central (host or the other half).
+        let first = match advertise(name, &mut peripheral, &server).await {
+            Ok(conn) => conn,
+            Err(_e) => {
+                warn!("BLE: advertising failed");
+                Timer::after_millis(500).await;
+                continue;
+            }
+        };
+        info!("BLE: connected");
+        if first.raw().set_bondable(true).is_err() {
+            warn!("BLE: could not set bondable");
+        }
+        CONNECTED.store(true, Ordering::Release);
+        if let Ok(task) = conn_params_task(first.raw().clone(), stack) {
+            spawner.spawn(task);
+        } else {
+            warn!("BLE: connection parameter task busy");
+        }
+
+        // Serve it *while* advertising for a second connection: with a single
+        // slot the host could lock the other half out of the split link (and
+        // with it out of the cross-hand layers, the numpad included).
+        let mut second = None;
+        match embassy_futures::select::select(
+            serve(&server, &first, stack, &storage, reports),
+            advertise(name, &mut peripheral, &server),
+        )
+        .await
+        {
+            embassy_futures::select::Either::First(()) => {
+                info!("BLE: connection ended");
+            }
+            embassy_futures::select::Either::Second(Ok(conn)) => {
+                info!("BLE: second central connected");
                 if conn.raw().set_bondable(true).is_err() {
                     warn!("BLE: could not set bondable");
                 }
                 CONNECTED.store(true, Ordering::Release);
-                // Ask for a HID-friendly interval in the background: the
-                // request waits for the central's L2CAP answer, and blocking
-                // here would stop us servicing GATT while the host discovers
-                // the HID service.
-                if let Ok(task) = conn_params_task(conn.raw().clone(), stack) {
-                    spawner.spawn(task);
-                } else {
-                    warn!("BLE: connection parameter task busy");
-                }
-                let gatt = gatt_events(&server, &conn, stack, &mut map_storage, &mut data_buffer);
-                let hid = notify_reports(&server, &conn, reports);
-                // A peer connection streams our matrix instead of typing.
-                let split = split_serve(&server, &conn);
-                match embassy_futures::select::select(
-                    embassy_futures::select::select(gatt, hid),
-                    split,
+                // Both links are served until one of them goes away.
+                embassy_futures::select::select(
+                    serve(&server, &first, stack, &storage, reports),
+                    serve(&server, &conn, stack, &storage, reports),
                 )
-                .await
-                {
-                    embassy_futures::select::Either::First(embassy_futures::select::Either::First(())) => {
-                        info!("BLE: gatt task finished")
-                    }
-                    embassy_futures::select::Either::First(embassy_futures::select::Either::Second(())) => {
-                        info!("BLE: notify task finished")
-                    }
-                    embassy_futures::select::Either::Second(()) => info!("BLE: split serve finished"),
-                }
-                MUTED.store(false, Ordering::Release);
-                SPLIT_UP.store(false, Ordering::Release);
-                // Whichever side ended, the link may still be up (a failed
-                // notification does not close it).  Tear it down explicitly:
-                // re-advertising while a connection is still alive leaves the
-                // half silent and unreachable until it is power-cycled.
+                .await;
                 conn.raw().disconnect();
-                CONNECTED.store(false, Ordering::Release);
-                info!("BLE: disconnected");
-                // Give the controller a moment to process the disconnect
-                // before the next advertising set is created.
-                Timer::after_millis(200).await;
+                second = Some(());
             }
-            Err(_e) => {
-                warn!("BLE: advertising failed");
-                Timer::after_millis(500).await;
+            embassy_futures::select::Either::Second(Err(_)) => {
+                warn!("BLE: could not advertise for a second connection");
             }
         }
+
+        MUTED.store(false, Ordering::Release);
+        SPLIT_UP.store(false, Ordering::Release);
+        // Whichever side ended, the link may still be up (a failed notification
+        // does not close it).  Tear it down explicitly: re-advertising while a
+        // connection is still alive leaves the half silent and unreachable until
+        // it is power-cycled.
+        first.raw().disconnect();
+        CONNECTED.store(false, Ordering::Release);
+        info!("BLE: disconnected");
+        let _ = second;
+        // Give the controller a moment to process the disconnect before the next
+        // advertising set is created.
+        Timer::after_millis(200).await;
+    }
+}
+
+/// Everything one connection needs: GATT requests, HID notifications and (for the
+/// other half) streaming our matrix.  Returns when the connection ends.
+async fn serve(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+    reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+) {
+    let gatt = gatt_events(server, conn, stack, storage);
+    let hid = notify_reports(server, conn, reports);
+    let split = split_serve(server, conn);
+    match embassy_futures::select::select(embassy_futures::select::select(gatt, hid), split).await {
+        embassy_futures::select::Either::First(embassy_futures::select::Either::First(())) => {
+            info!("BLE: gatt task finished")
+        }
+        embassy_futures::select::Either::First(embassy_futures::select::Either::Second(())) => {
+            info!("BLE: notify task finished")
+        }
+        embassy_futures::select::Either::Second(()) => info!("BLE: split serve finished"),
     }
 }
 
@@ -509,8 +544,7 @@ async fn gatt_events(
     _server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
-    map_storage: &mut BondStorage<'_>,
-    data_buffer: &mut [u8],
+    storage: &Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
 ) {
     loop {
         match conn.next().await {
@@ -525,7 +559,9 @@ async fn gatt_events(
                     bond.is_some()
                 );
                 if let Some(bond) = bond {
-                    match map_storage.store_item(data_buffer, &(), &StoredBond(bond)).await {
+                    let mut data_buffer = [0u8; 128];
+                    let mut store = storage.lock().await;
+                    match store.store_item(&mut data_buffer, &(), &StoredBond(bond)).await {
                         Ok(()) => info!("BLE: bond stored in flash"),
                         Err(_) => warn!("BLE: could not store the bond"),
                     }
