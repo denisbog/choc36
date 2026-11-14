@@ -64,6 +64,14 @@ impl Layer {
         }
     }
 
+    /// True for the layers a single half reaches through a thumb.
+    pub fn is_thumb_layer(self) -> bool {
+        matches!(
+            self,
+            Layer::Nav | Layer::Mouse | Layer::Media | Layer::Num | Layer::Sym | Layer::Fun
+        )
+    }
+
     /// Which hand's table a *single half* shows for this layer.
     ///
     /// Miryoku only gives the useful keys of `Nav`/`Mouse`/`Media` to the right
@@ -94,6 +102,12 @@ pub const THUMB_TAP: [[u8; 3]; 2] = [
 /// reach every layer with its own keys, so the thumb assignments of both hands
 /// are merged.  In split mode the thumb actions come from the layer tables and
 /// are exactly Miryoku's.
+///
+/// Only the thumb that *holds* the current layer keeps this selector role; the
+/// other two show the active layer's own thumb key (see
+/// [`Engine::action_for`](crate::engine::Engine)), so `Num` really is a numpad
+/// (`0` and `.` come out of the thumbs, as in Miryoku) instead of being hidden
+/// behind the layer selectors.
 pub const THUMB_LAYER: [Layer; 3] = [Layer::Sym, Layer::Nav, Layer::Num];
 
 /// Layer held by each thumb key while the `Button` layer is held (solo mode),

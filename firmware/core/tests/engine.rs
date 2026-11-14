@@ -194,6 +194,90 @@ fn button_layer_reaches_the_other_three_layers() {
     assert_eq!(e.layer(), Layer::Base);
 }
 
+/// The thumbs that do not hold the current layer show that layer's own Miryoku
+/// thumb key; only the holder keeps selecting.  That is what makes `Num` a
+/// numpad: `.` and `0` are on the thumbs (Miryoku `NUM_LEFT` thumbs are
+/// `.`, `0`, `-`).
+#[test]
+fn num_layer_thumbs_are_a_numpad() {
+    const DOT: u8 = 0x37;
+    const N0: u8 = 0x27;
+
+    let mut e = new(Side::Left);
+    thumb(&mut e, 0, 2, true); // inner thumb holds Num
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Num);
+
+    assert_eq!(tap(&mut e, 210, 3, THUMB_COLS[0])[0].keys[0], DOT);
+    assert_eq!(tap(&mut e, 240, 3, THUMB_COLS[1])[0].keys[0], N0);
+
+    // The holding thumb still selects the layer, so the numpad stays up.
+    thumb(&mut e, 300, 2, false);
+    assert_eq!(e.layer(), Layer::Base);
+}
+
+#[test]
+fn nav_layer_free_thumbs_are_delete_and_enter() {
+    const DEL: u8 = 0x4C;
+    const RET: u8 = 0x28;
+
+    let mut e = new(Side::Left);
+    thumb(&mut e, 0, 1, true); // middle thumb holds Nav
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+    assert_eq!(tap(&mut e, 210, 3, THUMB_COLS[0])[0].keys[0], DEL);
+    assert_eq!(tap(&mut e, 240, 3, THUMB_COLS[2])[0].keys[0], RET);
+}
+
+#[test]
+fn media_layer_free_thumbs_are_mute_and_stop() {
+    // Miryoku `MEDIA_RIGHT` thumbs are mute, play/pause, stop; volume lives on
+    // the home row, so the two free thumbs keep mute (outer) and stop (inner).
+    const MUTE: u8 = 0x7F;
+    const STOP: u8 = 0xB7;
+
+    let mut e = new(Side::Left);
+    press(&mut e, 0, 2, 0, true); // Button
+    e.tick(TAPPING_TERM_MS);
+    thumb(&mut e, 210, 1, true); // middle thumb while Button = Media
+    e.tick(210 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Media);
+    keyboard_reports(&mut e);
+    assert_eq!(tap(&mut e, 430, 3, THUMB_COLS[0])[0].keys[0], MUTE);
+    assert_eq!(tap(&mut e, 460, 3, THUMB_COLS[2])[0].keys[0], STOP);
+}
+
+#[test]
+fn mouse_layer_free_thumbs_are_left_and_right_click() {
+    fn buttons(e: &mut Engine) -> u8 {
+        let mut out = 0;
+        while let Some(r) = e.next_report() {
+            if let Report::Mouse(m) = r {
+                out = m.buttons;
+            }
+        }
+        out
+    }
+
+    let mut e = new(Side::Left);
+    press(&mut e, 0, 2, 0, true); // Button
+    e.tick(TAPPING_TERM_MS);
+    thumb(&mut e, 210, 0, true); // outer thumb while Button = Mouse
+    e.tick(210 + TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Mouse);
+    buttons(&mut e);
+
+    // Miryoku `MOUSE_RIGHT` thumbs are middle, left, right (outer -> inner).
+    press(&mut e, 430, 3, THUMB_COLS[1], true);
+    assert_eq!(buttons(&mut e), 0b001, "middle thumb = left click");
+    press(&mut e, 440, 3, THUMB_COLS[1], false);
+
+    press(&mut e, 460, 3, THUMB_COLS[2], true);
+    assert_eq!(buttons(&mut e), 0b010, "inner thumb = right click");
+    press(&mut e, 470, 3, THUMB_COLS[2], false);
+    assert_eq!(buttons(&mut e), 0);
+}
+
 #[test]
 fn mouse_layer_moves_the_pointer() {
     let mut e = new(Side::Left);

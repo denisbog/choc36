@@ -271,7 +271,7 @@ engine.release_hand(Side::Right);                 // peer vanished
 engine.set_mode(Mode::Split);                     // peer connected
 ```
 
-`cargo test` covers both modes (19 tests): Colemak-DH per hand, tap vs. hold,
+`cargo test` covers both modes (23 tests): Colemak-DH per hand, tap vs. hold,
 fast-roll safety, every thumb layer, `Button`, mouse, bootloader key, and in
 split mode cross-hand home-row mods (`Ctrl` on the left + a key on the right),
 per-hand layer content and peer-loss safety.
@@ -301,10 +301,17 @@ leave a single half unable to reach navigation, numbers or symbols, so:
 2. **The thumb assignments of both hands are merged**: `Sym`/`Nav`/`Num` on
    outer/middle/inner, plus `Mouse`/`Media`/`Fun` while the Button layer is
    held.  All 8 layers are reachable from either half.
-3. **Same-hand "feature" keys** (`Extra`, `Tap`, the `to_*` layer keys, RGB and
+3. **Only the thumb that holds a layer keeps selecting it.**  The other two
+   show that layer's own Miryoku thumb key, so `Num` is a numpad with `0` and
+   `.` on the thumbs, `Nav` gives `Del`/`Ret`, `Mouse` gives left/right click
+   and `Sym` gives `)`/`_`.  The layer thumbs come straight from the generated
+   tables (`core/src/keymap.rs` → `Engine::action_for`), so they match Miryoku's
+   own `NUM`/`NAV`/`MOUSE` thumb rows; only the one action of the holding thumb
+   is unavailable, because that thumb is the layer switch.
+4. **Same-hand "feature" keys** (`Extra`, `Tap`, the `to_*` layer keys, RGB and
    BLE-profile keys) are no-ops — they need the other half or hardware this
    board does not have.  `U_BOOT` is mapped to the DFU entry described above.
-4. **No BLE split yet.**  Both halves are independent USB keyboards; hold a
+5. **No BLE split yet.**  Both halves are independent USB keyboards; hold a
    thumb on one half and only that half changes layer.  The engine keeps the
    layer stack separate from the key tables, so a split protocol (ZMK-style
    layer-state broadcast over BLE) can be added later without touching the

@@ -344,9 +344,22 @@ impl Engine {
             Mode::Solo(own) => {
                 if thumb {
                     let i = keymap::thumb_index(col);
-                    Action::Lt {
-                        layer: keymap::THUMB_LAYER[i],
-                        usage: keymap::THUMB_TAP[own as usize][i],
+                    // The thumb that holds the current layer keeps selecting it
+                    // (and its release tap).  The other two are free and show
+                    // the active layer's own Miryoku thumb key -- that is what
+                    // makes `Num` a numpad (`0`, `.`) and `Mouse` the three
+                    // buttons, instead of three layer selectors.
+                    let selects = match layer {
+                        l if !l.is_thumb_layer() => true,
+                        l => keymap::THUMB_LAYER[i] == l || keymap::THUMB_LAYER_BUTTON[i] == l,
+                    };
+                    if selects {
+                        Action::Lt {
+                            layer: keymap::THUMB_LAYER[i],
+                            usage: keymap::THUMB_TAP[own as usize][i],
+                        }
+                    } else {
+                        layer.hand_table(layer.solo_view(own)).thumbs[i]
                     }
                 } else if row < 3 {
                     layer.hand_table(layer.solo_view(own)).keys[row][col]

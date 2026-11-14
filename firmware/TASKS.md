@@ -13,7 +13,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | piece | state | evidence / notes |
 |---|---|---|
 | USB HID keyboard + mouse (both halves) | **works** | `1209:0001 choc36 keyboard (left/right)`, `event-kbd` + `event-mouse` nodes, `set-vtor` fix (`9b9a762`) |
-| Miryoku engine, solo + split mapping | **works** | 19 host tests (`cd core && cargo test`) |
+| Miryoku engine, solo + split mapping | **works** | 23 host tests (`cd core && cargo test`); solo mode now shows the layer's own Miryoku thumb keys (`Num` = numpad with `0`/`.`) |
 | DFU / UF2 updates | **works** | flashed left (USB), left (BLE), right via `XIAO-SENSE` drive; `GPREGRET=0x57` entry verified |
 | BLE stack up (MPSL + SDC + trouble-host) | **works** | scans as `choc36 left` `[FF:E4:05:08:8F:FF]` |
 | GATT HID service discovered by the host | **works** | BlueZ: `Connected: yes`, `UUID 00001812`, `ServicesResolved` |
