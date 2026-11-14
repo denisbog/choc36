@@ -17,7 +17,7 @@
 
 use crate::action::{Action, MouseAction};
 use crate::keymap::{self, Layer, Mode, Side, COLS, NKEYS};
-use crate::report::{KeyboardReport, MouseReport, Report};
+use crate::report::{ConsumerReport, KeyboardReport, MouseReport, Report};
 
 /// How long a dual-function key must be held to become a hold, in ms.
 pub const TAPPING_TERM_MS: u32 = 200;
@@ -71,6 +71,8 @@ pub struct Engine {
     hold_mods: u8,
     down: [u8; MAX_KEYS],
     ndown: usize,
+    /// Consumer usage currently held (0 = none).
+    consumer: u16,
     buttons: u8,
     dx: i8,
     dy: i8,
@@ -81,6 +83,7 @@ pub struct Engine {
     tail: usize,
     last_kbd: KeyboardReport,
     last_mouse: MouseReport,
+    last_consumer: ConsumerReport,
     boot: bool,
 }
 
@@ -97,6 +100,7 @@ impl Engine {
             hold_mods: 0,
             down: [0; MAX_KEYS],
             ndown: 0,
+            consumer: 0,
             buttons: 0,
             dx: 0,
             dy: 0,
@@ -107,6 +111,7 @@ impl Engine {
             tail: 0,
             last_kbd: KeyboardReport::default(),
             last_mouse: MouseReport::default(),
+            last_consumer: ConsumerReport::default(),
             boot: false,
         }
     }
@@ -387,6 +392,10 @@ impl Engine {
             Action::Layer(l) => self.push_layer(l),
             Action::Bootloader => self.boot = true,
             Action::Mouse(_) => self.update_mouse(0),
+            Action::Consumer(usage) => {
+                self.consumer = usage;
+                self.emit_consumer();
+            }
             Action::Mt { .. } | Action::Lt { .. } => {}
         }
     }
@@ -405,6 +414,12 @@ impl Engine {
             Action::Layer(l) => self.pop_layer(l),
             Action::Bootloader => {}
             Action::Mouse(_) => self.update_mouse(0),
+            Action::Consumer(usage) => {
+                if self.consumer == usage {
+                    self.consumer = 0;
+                    self.emit_consumer();
+                }
+            }
             Action::Mt { .. } | Action::Lt { .. } => {}
         }
     }
@@ -496,6 +511,24 @@ impl Engine {
         }
     }
 
+    /// Publish the consumer report if the held consumer usage changed.
+    fn emit_consumer(&mut self) {
+        let report = ConsumerReport {
+            usage: self.consumer,
+        };
+        if report != self.last_consumer {
+            self.last_consumer = report;
+            self.push(report);
+        }
+    }
+
+    /// True if a consumer (volume/transport) key is held.
+    pub fn consumer(&self) -> ConsumerReport {
+        ConsumerReport {
+            usage: self.consumer,
+        }
+    }
+
     fn push(&mut self, report: impl Into<Report>) {
         let next = (self.tail + 1) % QUEUE;
         if next == self.head {
@@ -521,6 +554,12 @@ const fn slot(hand: Side, row: usize, col: usize) -> usize {
 impl From<KeyboardReport> for Report {
     fn from(r: KeyboardReport) -> Self {
         Report::Keyboard(r)
+    }
+}
+
+impl From<ConsumerReport> for Report {
+    fn from(r: ConsumerReport) -> Self {
+        Report::Consumer(r)
     }
 }
 

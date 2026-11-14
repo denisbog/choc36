@@ -209,6 +209,10 @@ struct HidService {
     #[descriptor(uuid = "2908", read = encrypted, value = [0x02, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_mouse: [u8; 4],
+    /// Consumer Control report: volume / transport (report ID 3).
+    #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
+    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    input_consumer: [u8; 2],
 }
 
 // ---------------------------------------------------------------- bring-up
@@ -627,6 +631,10 @@ async fn notify_reports(
         Ok(()) => info!("BLE: sent the initial mouse report"),
         Err(_) => warn!("BLE: initial mouse report failed"),
     }
+    match server.hid.input_consumer.notify(conn, &[0u8; 2], true).await {
+        Ok(()) => info!("BLE: sent the initial consumer report"),
+        Err(_) => warn!("BLE: initial consumer report failed"),
+    }
 
     loop {
         match reports.receive().await {
@@ -642,6 +650,19 @@ async fn notify_reports(
                     .is_err()
                 {
                     warn!("BLE: keyboard report could not be sent");
+                    return;
+                }
+            }
+            Report::Consumer(r) => {
+                debug!("BLE: consumer report {=[u8]:x}", r.to_payload());
+                if server
+                    .hid
+                    .input_consumer
+                    .notify(conn, &r.to_payload(), true)
+                    .await
+                    .is_err()
+                {
+                    warn!("BLE: consumer report could not be sent");
                     return;
                 }
             }

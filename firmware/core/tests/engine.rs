@@ -48,6 +48,17 @@ fn last(e: &mut Engine) -> KeyboardReport {
     keyboard_reports(e).pop().unwrap_or_default()
 }
 
+/// Last Consumer Control usage emitted (0 if none), draining the queue.
+fn consumer(e: &mut Engine) -> u16 {
+    let mut out = 0;
+    while let Some(r) = e.next_report() {
+        if let Report::Consumer(c) = r {
+            out = c.usage;
+        }
+    }
+    out
+}
+
 fn thumb(e: &mut Engine, now: u32, which: usize, pressed: bool) {
     press(e, now, 3, THUMB_COLS[which], pressed);
 }
@@ -192,7 +203,11 @@ fn button_layer_reaches_the_other_three_layers() {
     e.tick(220 + TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Media);
     // Media view (MIRYOKU_NAV=VI): home row = next / vol+ / vol- / prev.
-    assert_eq!(tap(&mut e, 430, 1, 2)[0].keys[0], 0x80); // volume up
+    // Volume is a Consumer Control usage, i.e. its own HID report.
+    press(&mut e, 430, 1, 2, true); // volume up
+    assert_eq!(consumer(&mut e), 0x00E9);
+    press(&mut e, 440, 1, 2, false);
+    assert_eq!(consumer(&mut e), 0);
     thumb(&mut e, 460, 1, false);
     assert_eq!(e.layer(), Layer::Button);
     press(&mut e, 500, 2, 0, false);
@@ -306,8 +321,8 @@ fn nav_layer_free_thumbs_are_delete_and_enter() {
 fn media_layer_free_thumbs_are_mute_and_stop() {
     // Miryoku `MEDIA_RIGHT` thumbs are mute, play/pause, stop; volume lives on
     // the home row, so the two free thumbs keep mute (outer) and stop (inner).
-    const MUTE: u8 = 0x7F;
-    const STOP: u8 = 0xB7;
+    const MUTE: u16 = 0x00E2;
+    const STOP: u16 = 0x00B7;
 
     let mut e = new(Side::Left);
     press(&mut e, 0, 2, 0, true); // Button
@@ -315,9 +330,15 @@ fn media_layer_free_thumbs_are_mute_and_stop() {
     thumb(&mut e, 210, 1, true); // middle thumb while Button = Media
     e.tick(210 + TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Media);
-    keyboard_reports(&mut e);
-    assert_eq!(tap(&mut e, 430, 3, THUMB_COLS[0])[0].keys[0], MUTE);
-    assert_eq!(tap(&mut e, 460, 3, THUMB_COLS[2])[0].keys[0], STOP);
+    consumer(&mut e);
+    press(&mut e, 430, 3, THUMB_COLS[0], true); // outer thumb = mute
+    assert_eq!(consumer(&mut e), MUTE);
+    press(&mut e, 440, 3, THUMB_COLS[0], false);
+    assert_eq!(consumer(&mut e), 0);
+    press(&mut e, 460, 3, THUMB_COLS[2], true); // inner thumb = stop
+    assert_eq!(consumer(&mut e), STOP);
+    press(&mut e, 470, 3, THUMB_COLS[2], false);
+    assert_eq!(consumer(&mut e), 0);
 }
 
 #[test]

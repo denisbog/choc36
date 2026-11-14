@@ -1,4 +1,5 @@
-//! HID reports and the report descriptor (one HID interface, two report IDs).
+//! HID reports and the report descriptor (one HID interface, three report IDs:
+//! keyboard 1, mouse 2, consumer control 3).
 
 /// Keyboard input report (report ID 1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -19,11 +20,24 @@ pub struct MouseReport {
     pub wheel: i8,
 }
 
+/// Consumer Control report (report ID 3): volume and transport keys.
+///
+/// These usages live on usage page 0x0C, so they cannot be carried in the
+/// keyboard report at all -- sending 0xE9 as a "keyboard usage" is simply an
+/// unknown key as far as the host is concerned, which is why volume up/down did
+/// nothing before this report existed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ConsumerReport {
+    /// Consumer page usage, 0 = nothing pressed.
+    pub usage: u16,
+}
+
 /// A report to be written to the HID interrupt endpoint.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Report {
     Keyboard(KeyboardReport),
     Mouse(MouseReport),
+    Consumer(ConsumerReport),
 }
 
 impl KeyboardReport {
@@ -61,6 +75,25 @@ impl KeyboardReport {
     /// True if no key and no modifier is pressed.
     pub fn is_empty(&self) -> bool {
         self.mods == 0 && self.keys == [0; 6]
+    }
+}
+
+impl ConsumerReport {
+    pub const ID: u8 = 3;
+
+    /// Report payload without the report ID (GATT/HOGP).
+    pub const fn to_payload(&self) -> [u8; 2] {
+        self.usage.to_le_bytes()
+    }
+
+    /// `[report id, usage_lo, usage_hi]`
+    pub const fn to_bytes(&self) -> [u8; 3] {
+        [Self::ID, self.usage as u8, (self.usage >> 8) as u8]
+    }
+
+    /// True if no consumer key is pressed.
+    pub fn is_empty(&self) -> bool {
+        self.usage == 0
     }
 }
 
@@ -105,10 +138,10 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0x95, 0x06, //   Report Count (6)
     0x75, 0x08, //   Report Size (8)
     0x15, 0x00, //   Logical Minimum (0)
-    0x25, 0x65, //   Logical Maximum (101)
+    0x26, 0xFF, 0x00, // Logical Maximum (255)
     0x05, 0x07, //   Usage Page (Keyboard/Keypad)
     0x19, 0x00, //   Usage Minimum (0)
-    0x29, 0x65, //   Usage Maximum (101)
+    0x2A, 0xFF, 0x00, // Usage Maximum (255) -- includes Undo/Cut/Copy/Paste/Mute
     0x81, 0x00, //   Input (Data, Array) -- six keycodes
     0xC0, // End Collection
     // ---- mouse
@@ -139,6 +172,19 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0x95, 0x03, //     Report Count (3)
     0x81, 0x06, //     Input (Data, Variable, Relative)
     0xC0, //   End Collection
+    0xC0, // End Collection
+    // ---- consumer control (volume, transport)
+    0x05, 0x0C, // Usage Page (Consumer)
+    0x09, 0x01, // Usage (Consumer Control)
+    0xA1, 0x01, // Collection (Application)
+    0x85, ConsumerReport::ID, //   Report ID (3)
+    0x15, 0x00, //   Logical Minimum (0)
+    0x26, 0xFF, 0x03, // Logical Maximum (0x3FF)
+    0x19, 0x00, //   Usage Minimum (0)
+    0x2A, 0xFF, 0x03, // Usage Maximum (0x3FF)
+    0x75, 0x10, //   Report Size (16)
+    0x95, 0x01, //   Report Count (1)
+    0x81, 0x00, //   Input (Data, Array)
     0xC0, // End Collection
 ];
 

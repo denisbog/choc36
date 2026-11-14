@@ -4,7 +4,7 @@
 // (layout data; see firmware/README.md for the generation command).
 
 #[allow(unused_imports)] // the set of helpers depends on the layer data
-use crate::action::{boot, ck, k, lay, lt, modk, mse, mt, none, sk, ssk, Action, MouseAction,
+use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, sk, ssk, Action, MouseAction,
                    MOD_LALT, MOD_LCTRL, MOD_LGUI, MOD_LSFT, MOD_RALT, MOD_RCTRL, MOD_RGUI, MOD_RSFT};
 use crate::keymap::Layer;
 
@@ -78,10 +78,10 @@ pub static MEDIA_LEFT: HandTable = HandTable {
 pub static MEDIA_RIGHT: HandTable = HandTable {
     keys: [
         [none(), none(), none(), none(), none()],
-        [none(), k(0xB5), k(0x80), k(0x81), k(0xB6)],
+        [none(), cons(0x00B5), cons(0x00E9), cons(0x00EA), cons(0x00B6)],
         [none(), none(), none(), none(), none()],
     ],
-    thumbs: [k(0x7F), k(0xCD), k(0xB7)],
+    thumbs: [cons(0x00E2), cons(0x00CD), cons(0x00B7)],
 };
 
 pub static NUM_LEFT: HandTable = HandTable {

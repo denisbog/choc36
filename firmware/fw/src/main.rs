@@ -328,6 +328,7 @@ async fn main(_spawner: Spawner) {
             let result = match report {
                 Report::Keyboard(r) => writer.write(&r.to_bytes()).await,
                 Report::Mouse(r) => writer.write(&r.to_bytes()).await,
+                Report::Consumer(r) => writer.write(&r.to_bytes()).await,
             };
             if result.is_err() {
                 // Host is gone or the endpoint is not enabled; drop the report.

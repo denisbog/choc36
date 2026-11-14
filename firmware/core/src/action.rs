@@ -47,6 +47,9 @@ pub enum Action {
     Bootloader,
     /// Mouse movement / wheel / button.
     Mouse(MouseAction),
+    /// A HID Consumer Control usage (volume, transport), 16 bits: the consumer
+    /// page has no place in a keyboard report, so these go in their own report.
+    Consumer(u16),
 }
 
 // ---------------------------------------------------------------- helpers
@@ -73,6 +76,11 @@ pub const fn ssk(usage: u8) -> Action {
 /// A bare modifier key.
 pub const fn modk(mods: u8) -> Action {
     Action::Mod(mods)
+}
+
+/// A Consumer Control key (`&kp C_VOL_UP` and friends), e.g. `cons(0x00E9)`.
+pub const fn cons(usage: u16) -> Action {
+    Action::Consumer(usage)
 }
 
 pub const fn mt(mods: u8, usage: u8) -> Action {

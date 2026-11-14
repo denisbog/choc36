@@ -44,9 +44,15 @@ PLAIN.update({
     # macOS and Windows for the clipboard actions Miryoku expects.
     "K_AGAIN": 0x79, "K_UNDO": 0x7A, "K_CUT": 0x7B, "K_COPY": 0x7C,
     "K_PASTE": 0x7D, "K_MUTE": 0x7F,
-    "C_VOL_UP": 0x80, "C_VOL_DN": 0x81, "C_NEXT": 0xB5, "C_PREV": 0xB6,
-    "C_STOP": 0xB7, "C_PP": 0xCD, "C_MUTE": 0x7F,
+    "K_MUTE": 0x7F,
 })
+
+# Consumer Control usages (usage page 0x0C).  These cannot be keyboard usages --
+# a keyboard report has no place for them, so they get their own HID report.
+CONSUMER = {
+    "C_VOL_UP": 0x00E9, "C_VOL_DN": 0x00EA, "C_MUTE": 0x00E2,
+    "C_PP": 0x00CD, "C_NEXT": 0x00B5, "C_PREV": 0x00B6, "C_STOP": 0x00B7,
+}
 
 # symbols that need an implicit shift: key -> (base key, shift)
 SHIFTED = {
@@ -115,8 +121,11 @@ def usage(tok):
 
 
 def keycode(tok):
-    if tok.strip() in MODS:              # bare modifier key (&kp LGUI)
-        return "modk(%s)" % MODS[tok.strip()]
+    tok = tok.strip()
+    if tok in MODS:                      # bare modifier key (&kp LGUI)
+        return "modk(%s)" % MODS[tok]
+    if tok in CONSUMER:                  # volume / transport: usage page 0x0C
+        return "cons(0x%04X)" % CONSUMER[tok]
     return ("sk(0x%02X)" if tok.strip() in SHIFTED else "k(0x%02X)") % usage(tok)
 
 
@@ -212,7 +221,7 @@ def main():
     print()
     mods = sorted({m for m in MODS.values()})
     print("#[allow(unused_imports)] // the set of helpers depends on the layer data")
-    print("use crate::action::{boot, ck, k, lay, lt, modk, mse, mt, none, sk, ssk,"
+    print("use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, sk, ssk,"
           " Action, MouseAction,")
     print("                   %s};" % ", ".join(mods))
     print("use crate::keymap::Layer;")
