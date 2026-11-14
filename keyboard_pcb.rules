@@ -1,0 +1,45 @@
+
+(rules PCB keyboard_pcb.dsn
+  (snapAngle 
+    fortyfive_degree
+  )
+  (rule
+    (width 200.0)
+    (clearance 150.0)
+    (clearance 100.0 (type smd_to_turn_gap))
+    (clearance 37.6 (type smd))
+    (clearance 250.0 (type "board_edge"))
+  )
+  (padstack "Via[0-1]_600:300_um"
+    (shape
+      (circle F.Cu 600.0 0.0 0.0)
+    )
+    (shape
+      (circle B.Cu 600.0 0.0 0.0)
+    )
+    (attach off)
+  )
+  (via 
+    "Via[0-1]_600:300_um" "Via[0-1]_600:300_um" default
+  )
+  (viaRule
+    default "Via[0-1]_600:300_um"
+  )
+  (viaRule
+    default "Via[0-1]_600:300_um"
+  )
+  (class default
+    "/Net-(D22-A)" /COL1 "/Net-(D24-A)" /COL3 "/Net-(D13-A)" /COL2 "/Net-(D05-A)" /COL4
+    "/Net-(D02-A)" /COL0 /ROW0 /ROW1 /ROW2 /ROW3 GND "/Net-(D23-A)"
+    "/Net-(D11-A)" "/Net-(D25-A)" "/Net-(D03-A)" "/Net-(D14-A)" "/Net-(D21-A)" "/Net-(D04-A)" "/Net-(D12-A)" "/Net-(D01-A)"
+    "/Net-(D30-A)" "/Net-(D32-A)" "/Net-(D31-A)" "/Net-(D15-A)" "/BAT_SW" "/BAT_P"
+    (clearance_class default)
+    (via_rule default)
+    (rule
+      (width 200.0)
+    )
+    (circuit 
+      (use_layer F.Cu B.Cu)
+    )
+  )
+)
