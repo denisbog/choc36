@@ -68,6 +68,36 @@ pub static SPLIT_UP: AtomicBool = AtomicBool::new(false);
 /// HID reports, the peer is typing.
 pub static MUTED: AtomicBool = AtomicBool::new(false);
 
+/// Set while the main loop is parking the MCU in System OFF (`crate::power`).
+///
+/// The links are torn down cleanly first, so the host sees an orderly
+/// disconnect instead of a device that stopped answering until the supervision
+/// timeout fires.  Nothing resets the flag: it is only ever set a few
+/// milliseconds before the core stops.
+static SLEEP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Ask the Bluetooth side to close its links: the half is going to sleep.
+pub fn request_sleep() {
+    SLEEP_REQUESTED.store(true, Ordering::Release);
+}
+
+/// True once [`request_sleep`] has been called.
+pub fn sleeping() -> bool {
+    SLEEP_REQUESTED.load(Ordering::Acquire)
+}
+
+/// Resolve once the half is being put to sleep; used as an extra arm in the
+/// `select`s below so a sleeping half never has to wait for a connection event.
+///
+/// Polled rather than driven by a `Signal`: several tasks wait on it at the
+/// same time (the host link and the split link), and a signal would be consumed
+/// by whichever one polled first.
+async fn wait_for_sleep() {
+    while !sleeping() {
+        Timer::after_millis(10).await;
+    }
+}
+
 /// The fixed address of a half (both halves advertise a fixed random address).
 pub fn address_of(side: Side) -> Address {
     match side {
@@ -432,6 +462,12 @@ pub async fn run(
         conn.raw().disconnect();
         CONNECTED.store(false, Ordering::Release);
         info!("BLE: disconnected");
+        // The main loop is parking the MCU: stop advertising and let the
+        // keyboard task finish.  System OFF follows within milliseconds.
+        if sleeping() {
+            info!("BLE: sleeping, advertising stopped");
+            core::future::pending::<()>().await;
+        }
         // Give the controller a moment to process the disconnect before the next
         // advertising set is created.
         Timer::after_millis(200).await;
@@ -450,14 +486,14 @@ async fn serve(
     let gatt = gatt_events(server, conn, stack, storage);
     let hid = notify_reports(server, conn, reports);
     let split = split_serve(server, conn);
-    match embassy_futures::select::select(embassy_futures::select::select(gatt, hid), split).await {
-        embassy_futures::select::Either::First(embassy_futures::select::Either::First(())) => {
-            info!("BLE: gatt task finished")
-        }
-        embassy_futures::select::Either::First(embassy_futures::select::Either::Second(())) => {
-            info!("BLE: notify task finished")
-        }
-        embassy_futures::select::Either::Second(()) => info!("BLE: split serve finished"),
+    let sleep = wait_for_sleep();
+    use embassy_futures::select::Either4;
+    match embassy_futures::select::select4(gatt, hid, split, sleep).await {
+        Either4::First(()) => info!("BLE: gatt task finished"),
+        Either4::Second(()) => info!("BLE: notify task finished"),
+        Either4::Third(()) => info!("BLE: split serve finished"),
+        // The caller disconnects; the half is on its way to System OFF.
+        Either4::Fourth(()) => info!("BLE: closing the link for sleep"),
     }
 }
 
@@ -769,6 +805,10 @@ async fn split_central_task(
         }
         SPLIT_UP.store(false, Ordering::Release);
         PEER_KEYS.store(0, Ordering::Release);
+        // Sleeping: do not reconnect to the peer half, the core is about to stop.
+        if sleeping() {
+            core::future::pending::<()>().await;
+        }
         Timer::after_millis(3000).await;
     }
 }
@@ -828,9 +868,12 @@ async fn split_client(
         }
     };
 
-    match embassy_futures::select::select(client.task(), pump).await {
-        embassy_futures::select::Either::First(_) => info!("BLE: split client task ended"),
-        embassy_futures::select::Either::Second(()) => {}
+    use embassy_futures::select::Either3;
+    match embassy_futures::select::select3(client.task(), pump, wait_for_sleep()).await {
+        Either3::First(_) => info!("BLE: split client task ended"),
+        Either3::Second(()) => {}
+        // Sleeping: the caller disconnects the peer link.
+        Either3::Third(()) => info!("BLE: closing the split link for sleep"),
     }
     SPLIT_UP.store(false, Ordering::Release);
     PEER_KEYS.store(0, Ordering::Release);

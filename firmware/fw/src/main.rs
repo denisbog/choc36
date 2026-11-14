@@ -48,6 +48,7 @@ use embassy_usb::{Builder, Config as UsbConfig, Handler};
 mod battery;
 #[cfg(feature = "ble")]
 mod ble;
+mod power;
 #[cfg(feature = "usb-log")]
 mod usb_log;
 mod usb_dfu;
@@ -352,6 +353,9 @@ async fn main(_spawner: Spawner) {
         let mut stable = [[false; COLS]; ROWS];
         let mut count = [[0u8; COLS]; ROWS];
         let start = Instant::now();
+        // When the last key (own or the split peer's) changed state; the idle
+        // sleep timer starts here, so a fresh boot has the full two minutes.
+        let mut last_key_ms = 0u32;
 
         loop {
             scan(&mut cols, &rows, &mut raw);
@@ -371,6 +375,7 @@ async fn main(_spawner: Spawner) {
                         count[r][c] = 0;
                         stable[r][c] = raw[r][c];
                         engine.key(now_ms, SIDE, r, c, raw[r][c]);
+                        last_key_ms = now_ms;
                     }
                 }
             }
@@ -408,6 +413,7 @@ async fn main(_spawner: Spawner) {
                             let bit = 1u32 << (r * COLS + c);
                             if changed & bit != 0 {
                                 engine.key(now_ms, peer_side, r, c, peer & bit != 0);
+                                last_key_ms = now_ms;
                             }
                         }
                     }
@@ -500,6 +506,60 @@ async fn main(_spawner: Spawner) {
                 enter_bootloader();
             }
 
+            // ---- idle sleep: no key press for two minutes -> System OFF
+            //
+            // Two conditions besides the timeout.  Nothing may be held down:
+            // the wake-up arms the level-triggered GPIO `DETECT` signal, and
+            // arming that with a key already down would boot the half straight
+            // back into sleep.  And `power::SLEEP_ON_USB` can keep a half that
+            // the cable keeps alive awake.
+            #[cfg(feature = "ble")]
+            let peer_down = ble::PEER_KEYS.load(Ordering::Relaxed) != 0;
+            #[cfg(not(feature = "ble"))]
+            let peer_down = false;
+            let any_down = peer_down || stable.iter().flatten().any(|pressed| *pressed);
+            let idle_ms = now_ms.wrapping_sub(last_key_ms);
+            if idle_ms >= power::IDLE_TIMEOUT_MS && !any_down && (power::SLEEP_ON_USB || !usb) {
+                info!("no key press for {} ms: going to sleep", idle_ms);
+                // Release everything first: the host must not be left with a
+                // stuck key or a layer latched behind it.  A split peer's keys
+                // are released too -- that half falls back to solo when this
+                // link dies.
+                engine.release_hand(SIDE);
+                #[cfg(feature = "ble")]
+                if split_mode {
+                    engine.release_hand(peer_side);
+                }
+                while let Some(report) = engine.next_report() {
+                    if muted {
+                        continue;
+                    }
+                    #[cfg(feature = "ble")]
+                    if ble_up {
+                        BLE_REPORTS.try_send(report).ok();
+                    }
+                    if usb && !ble_up {
+                        REPORTS.try_send(report).ok();
+                    }
+                }
+                // Let the writer put those releases on the wire, then close the
+                // Bluetooth links cleanly (a supervised link that just stops
+                // answering looks like a crash to the host).
+                Timer::after(Duration::from_millis(120)).await;
+                #[cfg(feature = "ble")]
+                if ble_up {
+                    ble::request_sleep();
+                    for _ in 0..30 {
+                        if !ble::CONNECTED.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        Timer::after(Duration::from_millis(10)).await;
+                    }
+                    // Give the controller time to transmit the terminate PDU.
+                    Timer::after(Duration::from_millis(150)).await;
+                }
+                power::sleep().await; // never returns
+            }
             Timer::after(Duration::from_millis(SCAN_PERIOD_MS)).await;
         }
     };

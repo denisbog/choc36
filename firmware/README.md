@@ -23,7 +23,11 @@ firmware/
 │   ├── src/keymap.rs         layer <-> physical key mapping, thumb behaviour
 │   ├── src/engine.rs         layer stack, tap-hold, HID report building
 │   └── tests/engine.rs       behaviour tests (cargo test)
-├── fw/                       the binary: matrix scan, USB HID, bootloader entry
+├── fw/                       the binary: matrix scan, USB HID, BLE, DFU
+│   ├── src/main.rs           scan loop, USB HID, LED, the idle-sleep trigger
+│   ├── src/power.rs          System OFF: idle sleep + the any-key wake-up arming
+│   ├── src/battery.rs        cell voltage, low warning, over-discharge cutoff
+│   └── src/ble.rs            BLE HID, pairing/bonds, split link
 ├── tools/gen_tables.py       Miryoku layer data -> core/src/tables.rs
 └── tools/uf2.py              raw binary -> UF2
 ```
@@ -172,6 +176,10 @@ Worth knowing when reading the LED:
   in), on a fresh boot (`Unknown`), or during the first three fast readings after
   boot.  So a half can blink "low" at 3677 mV because it dipped below 3600 mV
   earlier; it is not recomputed from the current value alone.
+* **Dark also means asleep.** After two idle minutes the half enters System
+  OFF and the LED goes out with it (no cell, no USB device, no advertising — see
+  [Idle sleep](#idle-sleep-two-minutes-wake-on-any-key)).  Any key press brings
+  it back.
 * **USB wins over the link state** for a healthy battery: steady on.  Only a
   battery warning outranks it.
 * **A connected central makes the LED dark** in the BLE build, and a half that is
@@ -214,12 +222,14 @@ Details worth knowing:
   down because of a bogus measurement.
 * **Wake-up**: System OFF cannot be woken by USB (the nRF52840 only wakes on
   the GPIO `DETECT` signal, NFC or reset), so pressing a key is what brings the
-  board back.  The columns are re-armed as pulled-up inputs with `SENSE=LOW`
-  and the rows are driven low, which makes any key do it — the naive
-  columns-up/rows-down arrangement only reaches ~1.9 V on the column and is
-  inside the undefined input band.  On wake the firmware boots normally,
-  re-measures, and goes straight back to sleep if the cell is still empty; if
-  USB was plugged in meanwhile the charge rail reads high and it stays on.
+  board back.  The matrix is re-armed by `power::arm_key_wakeup` (columns as
+  pulled-up inputs with `SENSE=LOW`, rows driven low), which makes any key do it
+  — the naive columns-up/rows-down arrangement only reaches ~1.9 V on the
+  column and is inside the undefined input band.  On wake the firmware boots
+  normally, re-measures, and goes straight back to sleep if the cell is still
+  empty; if USB was plugged in meanwhile the charge rail reads high and it stays
+  on.  The [idle sleep](#idle-sleep-two-minutes-wake-on-any-key) below uses the
+  same parking and wake-up code.
 * The cutoff is skipped while the reading is above `RECOVER_MV`, which is the
   normal case on USB, so a half on a charger is never cut off.
 
@@ -228,6 +238,51 @@ To see it work: run `probe-rs run --release` (RTT) and watch
 `CUTOFF_MV` above the current reading, flash, and watch the blinks and the
 `over-discharge protection, entering system OFF` log line — then press a key to
 come back.
+
+## Idle sleep (two minutes, wake on any key)
+
+`fw/src/power.rs`: a half that has not seen a key change for
+`IDLE_TIMEOUT_MS` = 120 s parks itself in **System OFF** — the same ~1.5 µA
+state as the battery cutoff.  Any key press boots it again.
+
+What "no key" means: a debounced matrix change on this half *or*, in split mode,
+on the other half (its matrix arrives over the split link).  The half does not
+sleep while a key or a mouse button is still down, and `power::SLEEP_ON_USB`
+(default `true`) decides whether a USB-powered half sleeps too.
+
+Before the core stops, in this order:
+
+1. everything the engine holds is released (`Engine::release_hand`, the peer's
+   hand as well in split mode), so the host is never left with a stuck key or a
+   latched layer;
+2. the reports get 120 ms to reach the host;
+3. with a Bluetooth link up, `ble::request_sleep()` makes the BLE task tear the
+   link (and the split link) down cleanly: `LE.Disconnect` instead of a
+   supervision timeout, `log: BLE: closing the link for sleep` /
+   `BLE: disconnected` / `BLE: sleeping, advertising stopped`;
+4. `power::detach_usb()` drops the D+ pull-up (orderly detach for a wired host),
+   `power::arm_key_wakeup()` arms the matrix, and the MCU enters System OFF.
+
+The log line is `no key press for 120002 ms: going to sleep` followed by
+`idle: no key press for 120000 ms, sleeping (System OFF)`.
+
+Waking is a **reset**, not a resume: the half boots from scratch, restores its
+bond from flash, re-enumerates USB and advertises again (a second or so).  Two
+consequences:
+
+* the key press that wakes the half is consumed by the boot — it types nothing,
+  the next key press types normally;
+* nothing is retained in RAM: layer state starts at `Base`, and the BLE host has
+  to reconnect (hosts do that on their own once the half advertises).
+
+System OFF has no VBus wake source on the nRF52840, so a sleeping half cannot be
+woken by plugging the cable in — that is why `SLEEP_ON_USB` exists.  Set it to
+`false` when logging over USB or flashing a lot, otherwise the device resets
+under you after two idle minutes.
+
+To try it without waiting: drop `IDLE_TIMEOUT_MS` to e.g. `15_000`, flash, stop
+typing, and watch the LED go dark and the USB/BLE link disappear; press any key
+to come back.
 
 
 > The `0x27000` offset is not optional: the bootloader keeps the MBR + S140

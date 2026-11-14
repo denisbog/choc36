@@ -111,11 +111,6 @@ pub const RECOVER_MV: u16 = 3700;
 /// the charger owns that case, and the pin would be measuring the charge rail.)
 const PLAUSIBLE_MV: (u16, u16) = (2000, 4600);
 
-// Matrix pins, mirrored from `main.rs` -- used only for the wake-up arming
-// below, which runs after the matrix has been abandoned.
-const COL_PINS_P0: [usize; 5] = [2, 3, 28, 29, 4];
-const ROW_PINS_P1: [usize; 4] = [12, 13, 14, 15];
-
 // ---------------------------------------------------------------------------
 // Published state
 // ---------------------------------------------------------------------------
@@ -338,48 +333,8 @@ pub fn cutoff() -> ! {
     );
 
     // Let the host see a disconnect instead of a device that never answers.
-    pac::USBD.usbpullup().write(|w| w.set_connect(false));
-    pac::USBD.enable().write(|w| w.set_enable(false));
-
-    arm_key_wakeup();
-
-    embassy_nrf::power::set_system_off();
-    // System OFF stops the core here; only a reset (key press, reset button,
-    // or a fresh battery) runs the firmware again.
-    loop {
-        cortex_m::asm::wfi();
-    }
+    crate::power::detach_usb();
+    crate::power::arm_key_wakeup();
+    crate::power::system_off();
 }
 
-/// Make any key press pull a matrix column low while the core is off.
-///
-/// The matrix is COL2ROW: the diode's anode sits on the column.  In System OFF
-/// nothing scans, so the sensing has to work passively -- and the obvious
-/// arrangement (columns pulled up, rows pulled down) lands the column pin
-/// around half of VDD (13 k against 13 k minus a diode drop), which is inside
-/// the undefined input band and does not reliably assert `DETECT`.  Driving the
-/// rows low instead gives a hard logic low: the column pull-up sees only the
-/// diode drop, ~0.5 V.
-fn arm_key_wakeup() {
-    use pac::gpio::vals::{Dir, Drive, Input as InBuf, Pull, Sense};
-
-    for pin in COL_PINS_P0 {
-        pac::P0.pin_cnf(pin).write(|w| {
-            w.set_dir(Dir::Input);
-            w.set_input(InBuf::Connect);
-            w.set_pull(Pull::Pullup);
-            w.set_drive(Drive::S0s1);
-            w.set_sense(Sense::Low);
-        });
-    }
-    for pin in ROW_PINS_P1 {
-        pac::P1.outclr().write(|w| w.set_pin(pin, true));
-        pac::P1.pin_cnf(pin).write(|w| {
-            w.set_dir(Dir::Output);
-            w.set_input(InBuf::Disconnect);
-            w.set_pull(Pull::Disabled);
-            w.set_drive(Drive::S0s1);
-            w.set_sense(Sense::Disabled);
-        });
-    }
-}
