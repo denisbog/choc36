@@ -6,11 +6,30 @@ description = "Miryoku USB keyboard firmware for the 3x5+3 split Choc half (MINI
 license = "MIT OR Apache-2.0"
 
 [features]
+# defmt over the USB CDC-ACM serial by default; use --no-default-features
+# --features rtt-log for a probe/RTT session instead.
+default = ["usb-log"]
 # Build the right half.  The default is the left half.
 right = []
 # Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
 # available and is preferred while the USB host has the device configured.
-ble = ["dep:nrf-sdc", "dep:nrf-mpsl", "dep:trouble-host", "dep:static_cell"]
+ble = [
+    "dep:nrf-sdc",
+    "dep:nrf-mpsl",
+    "dep:trouble-host",
+    "dep:static_cell",
+    # bond storage in flash (paired hosts must not re-pair on every power cycle)
+    "dep:sequential-storage",
+    "dep:embedded-storage-async",
+    "dep:serde",
+    "dep:bt-hci",
+]
+# defmt logging over a second USB interface (CDC-ACM serial), no probe needed:
+#   defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw \
+#       serial --path /dev/ttyACM1
+usb-log = []
+# defmt logging over RTT instead (probe-rs).  Mutually exclusive with `usb-log`.
+rtt-log = ["dep:defmt-rtt"]
 
 [dependencies]
 miryoku-core = { path = "../core" }
@@ -23,9 +42,17 @@ embassy-futures = "0.1"
 cortex-m = { version = "0.7", features = ["inline-asm", "critical-section-single-core"] }
 cortex-m-rt = { version = "0.7", features = ["set-vtor"] }
 defmt = "1"
+critical-section = "1"
 # BLE (optional): Nordic SoftDevice Controller + MPSL under trouble-host.
 nrf-sdc = { version = "0.4", default-features = false, features = ["nrf52840", "defmt", "peripheral"], optional = true }
 nrf-mpsl = { version = "0.4", default-features = false, features = ["defmt"], optional = true }
-trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool"], optional = true }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "defmt", "security", "serde", "client-att-table-size-16"], optional = true }
 static_cell = { version = "2", optional = true }
-defmt-rtt = "1"
+sequential-storage = { version = "8", default-features = false, features = ["postcard"], optional = true }
+embedded-storage-async = { version = "0.4", optional = true }
+serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+# LeRand (controller hardware RNG) to seed the security manager; must match the
+# version trouble-host pulls in.
+bt-hci = { version = "0.10", default-features = false, optional = true }
+defmt-rtt = { version = "1", optional = true }
+

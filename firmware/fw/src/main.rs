@@ -27,7 +27,11 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use defmt::{info, warn};
+// defmt needs exactly one global logger: either the USB serial below or RTT.
+#[cfg(feature = "rtt-log")]
 use defmt_rtt as _;
+#[cfg(not(any(feature = "usb-log", feature = "rtt-log")))]
+compile_error!("enable the `usb-log` feature (defmt over USB) or `rtt-log` (defmt over RTT)");
 
 use embassy_executor::Spawner;
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
@@ -36,12 +40,17 @@ use embassy_nrf::usb::Driver;
 use embassy_nrf::{bind_interrupts, config, pac, peripherals, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_usb::class::cdc_acm::{CdcAcmClass, State as CdcAcmState};
 use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};
 use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
+mod battery;
 #[cfg(feature = "ble")]
 mod ble;
+#[cfg(feature = "usb-log")]
+mod usb_log;
+mod usb_dfu;
 
 use miryoku_core::keymap::{Mode, Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
@@ -75,7 +84,17 @@ static CONFIGURED: AtomicBool = AtomicBool::new(false);
 
 /// How long to wait for the host to configure the device before giving up and
 /// returning to the UF2 bootloader.  Generous: a slow hub can take a second.
+///
+/// Only the USB-only build can do this: with Bluetooth the half is expected to
+/// run unplugged (on a battery), where "no USB host" is the normal state and
+/// resetting into the bootloader would make the keyboard dead.
+#[cfg(not(feature = "ble"))]
 const USB_TIMEOUT_MS: u32 = 10_000;
+
+/// With Bluetooth, the status LED only blinks for this long after boot while
+/// no link is up; then it stays dark to save power on battery.
+#[cfg(feature = "ble")]
+const BLE_STATUS_BLINK_MS: u32 = 30_000;
 
 /// A panic must never leave the keyboard dark and unflashable: report it and
 /// drop back into the UF2 bootloader, which always comes back on USB.
@@ -116,8 +135,49 @@ bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<peripherals::USBD>;
 });
 
+/// Clear the USB VBUS events the UF2 bootloader leaves pending in `POWER`.
+///
+/// MPSL owns the shared `POWER_CLOCK` interrupt.  After a DFU update the
+/// bootloader can leave `USBDETECTED` / `USBREMOVED` / `USBPWRRDY` set; MPSL's
+/// clock handler does not clear them, so the interrupt fires again forever and
+/// the application never reaches USB init — the board looks dead until a
+/// debugger reset clears the events.  Doing that here makes a DFU reboot
+/// self-recover.
+fn clear_stale_power_events() {
+    // The bootloader leaves the USB VBUS interrupts enabled; this firmware
+    // uses SoftwareVbusDetect and must not let them feed MPSL's clock handler.
+    pac::POWER.intenclr().write(|w| {
+        w.set_usbdetected(true);
+        w.set_usbremoved(true);
+        w.set_usbpwrrdy(true);
+    });
+    pac::POWER.events_usbdetected().write_value(0);
+    pac::POWER.events_usbremoved().write_value(0);
+    pac::POWER.events_usbpwrrdy().write_value(0);
+    cortex_m::peripheral::NVIC::unpend(embassy_nrf::interrupt::CLOCK_POWER);
+}
+
+/// Move the USB interrupt out of MPSL's way in the Bluetooth build.
+///
+/// MPSL puts `RADIO`, `TIMER0` and `RTC0` at priority 0 (P0) and expects to be
+/// the most urgent thing on the chip.  USBD defaults to priority 0 as well, so
+/// its (comparatively long) handler can delay radio scheduling by tens of
+/// microseconds — exactly the kind of jitter that loses connection events and
+/// ends in a supervision timeout.  nRF52840 has three priority bits, so the raw
+/// value 0xE0 is the lowest priority (P7).
+#[cfg(feature = "ble")]
+fn lower_usbd_priority() {
+    let mut nvic = unsafe { cortex_m::peripheral::Peripherals::steal() }.NVIC;
+    // Safety: only the priority of an interrupt owned by this firmware changes;
+    // higher-priority critical sections keep working because we lower it, never
+    // raise it.
+    unsafe { nvic.set_priority(embassy_nrf::interrupt::USBD, 0xE0) };
+}
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
+    // The UF2 bootloader can hand over with POWER's USB events still set.
+    clear_stale_power_events();
     // Start the 32 MHz crystal (USB needs it) with a bounded wait: if it does
     // not come up, keep booting anyway instead of hanging before USB/DFU.
     pac::CLOCK.events_hfclkstarted().write_value(0);
@@ -138,6 +198,10 @@ async fn main(_spawner: Spawner) {
     //   lit           -> USB configured, typing should work
     let mut led = Output::new(p.P0_26, Level::High, OutputDrive::Standard);
 
+    // Battery: cell voltage from the module's own divider, over-discharge
+    // cutoff below `battery::CUTOFF_MV`.  See `battery.rs`.
+    let battery_monitor = battery::Monitor::new(p.SAADC, p.P0_14, p.P0_31, p.P0_05);
+
     let side_name = if SIDE == Side::Right { "right" } else { "left" };
     info!("choc36 firmware, side={}", side_name);
 
@@ -145,6 +209,23 @@ async fn main(_spawner: Spawner) {
     // The hardware VBUS detector needs the POWER_CLOCK interrupt and can leave
     // the pull-up disabled if OUTPUTRDY does not report ready; the board is
     // always USB-powered, so just tell the driver VBUS is there.
+    // A UF2 update resets out of the bootloader, which can leave USBD enabled
+    // with the D+ pull-up on.  The host then never sees a detach and the new
+    // application stays invisible until a debugger reset.  Disable the
+    // peripheral and the pull-up and give the host a moment to notice the
+    // disconnect; embassy's `Bus::enable()` then starts from a clean state.
+    pac::USBD.enable().write(|w| w.set_enable(false));
+    pac::USBD.usbpullup().write(|w| w.set_connect(false));
+    pac::USBD.events_usbreset().write_value(0);
+    pac::USBD.events_usbevent().write_value(0);
+    pac::USBD.events_epdata().write_value(0);
+    cortex_m::peripheral::NVIC::unpend(embassy_nrf::interrupt::USBD);
+    Timer::after(Duration::from_millis(50)).await;
+    // Bluetooth first: the priority has to be set before the driver enables
+    // the interrupt.
+    #[cfg(feature = "ble")]
+    lower_usbd_priority();
+
     let vbus = SoftwareVbusDetect::new(true, true);
     let driver = Driver::new(p.USBD, Irqs, &vbus);
 
@@ -162,9 +243,14 @@ async fn main(_spawner: Spawner) {
     // Lives as long as the USB device; declared before the builder so it is
     // dropped after it.
     let mut hid_state = State::new();
+    // Second interface: a CDC-ACM serial.  It carries the defmt frames in the
+    // `usb-log` build and is the way back into the bootloader (`DFU`, or a
+    // 1200-baud touch) in every build.
+    let mut cdc_state = CdcAcmState::new();
     let mut device_handler = DeviceHandler;
 
-    let mut config_descriptor = [0u8; 256];
+    // HID (interface 0) + CDC (interfaces 1/2) descriptors fit easily.
+    let mut config_descriptor = [0u8; 512];
     let mut bos_descriptor = [0u8; 128];
     let mut msos_descriptor = [0u8; 64];
     let mut control_buf = [0u8; 64];
@@ -186,8 +272,10 @@ async fn main(_spawner: Spawner) {
         hid_boot_protocol: HidBootProtocol::None,
     };
     let mut writer = HidWriter::<_, 16>::new(&mut builder, &mut hid_state, hid_config);
+    let cdc = CdcAcmClass::new(&mut builder, &mut cdc_state, 64);
     builder.handler(&mut device_handler);
     let mut usb = builder.build();
+    let (cdc_tx, cdc_rx, cdc_control) = cdc.split_with_control();
 
     // ---- matrix: five column outputs, four row inputs
     let mut cols = [
@@ -276,27 +364,67 @@ async fn main(_spawner: Spawner) {
                 }
             }
 
+            // Only the USB-only build treats "no host configured" as an error.
+            // A Bluetooth half on battery never gets USB and must keep running.
+            #[cfg(not(feature = "ble"))]
             if !CONFIGURED.load(Ordering::Relaxed) && now_ms > USB_TIMEOUT_MS {
                 warn!("usb not configured after {} ms, returning to the bootloader", USB_TIMEOUT_MS);
                 enter_bootloader();
             }
 
-            if CONFIGURED.load(Ordering::Relaxed) {
-                led.set_low(); // steady on: enumerated
-            } else if (now_ms / 250) % 2 == 0 {
-                led.set_low(); // slow blink: waiting for the host
-            } else {
-                led.set_high();
-            }
-
-            engine.tick(now_ms);
+            // Link state drives both the LED and report routing below.
             // Bluetooth wins while a central is connected (wireless first, the
             // half is meant to run on battery); USB is the fallback.
+            let usb = CONFIGURED.load(Ordering::Relaxed);
             #[cfg(feature = "ble")]
             let ble_up = ble::CONNECTED.load(Ordering::Relaxed);
             #[cfg(not(feature = "ble"))]
             let ble_up = false;
-            let usb = CONFIGURED.load(Ordering::Relaxed);
+
+            // LED: on = USB configured, dark = wireless (no drain on battery).
+            // In the Bluetooth build it blinks for a while after boot while it
+            // is still advertising, then goes dark.  Battery warnings override
+            // the link indication:
+            //   low      -> one short blink every 5 s, keep typing
+            //   critical -> three fast blinks, then System OFF (~1.5 uA)
+            match battery::state() {
+                battery::State::Critical => {
+                    warn!("battery critical, shutting down");
+                    for _ in 0..3 {
+                        led.set_low();
+                        Timer::after(Duration::from_millis(120)).await;
+                        led.set_high();
+                        Timer::after(Duration::from_millis(120)).await;
+                    }
+                    battery::cutoff(); // never returns
+                }
+                battery::State::Low => {
+                    if now_ms % 5_000 < 120 {
+                        led.set_low();
+                    } else {
+                        led.set_high();
+                    }
+                }
+                battery::State::Good | battery::State::Unknown => {
+                    if usb {
+                        led.set_low();
+                    } else if ble_up {
+                        led.set_high();
+                    } else {
+                        #[cfg(feature = "ble")]
+                        let blink = now_ms < BLE_STATUS_BLINK_MS;
+                        #[cfg(not(feature = "ble"))]
+                        let blink = true;
+                        if blink && (now_ms / 250) % 2 == 0 {
+                            led.set_low(); // waiting for a link
+                        } else {
+                            led.set_high();
+                        }
+                    }
+                }
+            }
+
+            engine.tick(now_ms);
             while let Some(report) = engine.next_report() {
                 // Never block the scan loop on either link.
                 #[cfg(feature = "ble")]
@@ -315,13 +443,44 @@ async fn main(_spawner: Spawner) {
         }
     };
 
-    #[cfg(feature = "ble")]
-    let ble_fut = ble::run(ble_controller, ble_mpsl, SIDE, &BLE_REPORTS);
+    // Battery monitoring, the "reset into the bootloader over USB" watchdog and
+    // (optionally) the defmt drain of the CDC port.  None of them may block the
+    // matrix scan, so they ride along as one future.
+    let dfu_fut = usb_dfu::watch(cdc_rx, cdc_control);
+    #[cfg(feature = "usb-log")]
+    let aux_fut = embassy_futures::join::join3(
+        async {
+            battery_monitor.run().await;
+        },
+        usb_log::run(cdc_tx),
+        dfu_fut,
+    );
+    #[cfg(not(feature = "usb-log"))]
+    let aux_fut = {
+        // Nothing is written to the serial port in this build.
+        drop(cdc_tx);
+        embassy_futures::join::join(
+            async {
+                battery_monitor.run().await;
+            },
+            dfu_fut,
+        )
+    };
 
     #[cfg(feature = "ble")]
-    embassy_futures::join::join4(usb_fut, writer_fut, keyboard_fut, ble_fut).await;
+    let ble_fut = ble::run(
+        _spawner,
+        ble_controller,
+        ble_mpsl,
+        p.NVMC,
+        SIDE,
+        &BLE_REPORTS,
+    );
+
+    #[cfg(feature = "ble")]
+    embassy_futures::join::join5(usb_fut, writer_fut, keyboard_fut, ble_fut, aux_fut).await;
     #[cfg(not(feature = "ble"))]
-    embassy_futures::join::join3(usb_fut, writer_fut, keyboard_fut).await;
+    embassy_futures::join::join4(usb_fut, writer_fut, keyboard_fut, aux_fut).await;
 }
 
 /// One full matrix pass; `out[row][col]` is true when the key is pressed.
@@ -344,7 +503,7 @@ fn scan(cols: &mut [Output<'static>; 5], rows: &[Input<'static>; 4], out: &mut [
 ///
 /// The bootloader checks `GPREGRET == 0x57` after a reset; writing it and
 /// resetting is the documented way to enter UF2 mode from an application.
-fn enter_bootloader() -> ! {
+pub(crate) fn enter_bootloader() -> ! {
     info!("entering UF2 bootloader");
     pac::POWER.gpregret().write(|w| w.set_gpregret(0x57));
     cortex_m::peripheral::SCB::sys_reset()
