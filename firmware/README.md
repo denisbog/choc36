@@ -284,6 +284,12 @@ To try it without waiting: drop `IDLE_TIMEOUT_MS` to e.g. `15_000`, flash, stop
 typing, and watch the LED go dark and the USB/BLE link disappear; press any key
 to come back.
 
+Verified on both halves (flashed 2025-11-14): the log shows
+`no key press for 120000 ms: going to sleep`, `BLE: closing the link for sleep`,
+`BLE: disconnected`, `BLE: sleeping, advertising stopped` and finally
+`idle: no key press for 120000 ms, sleeping (System OFF)`, the device then
+disappears from USB, and pressing a key boots it back.
+
 
 > The `0x27000` offset is not optional: the bootloader keeps the MBR + S140
 > softdevice below it.  Flashing an image linked at `0x0` leaves the board dead

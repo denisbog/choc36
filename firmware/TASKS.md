@@ -24,7 +24,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
 | BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; falls back to solo when the peer is absent |
-| idle sleep (2 min without a key -> System OFF, any key wakes) | **implemented, not yet on hardware** | `fw/src/power.rs` + the sleep block in `main.rs`; links/USB are closed cleanly first, the wake-up arming is the battery cutoff's |
+| idle sleep (2 min without a key -> System OFF, any key wakes) | **works on hardware** | `fw/src/power.rs` + the sleep block in `main.rs`; log on both halves shows `no key press for 120000 ms: going to sleep` / `BLE: closing the link for sleep` / `idle: … sleeping (System OFF)`, the half then leaves USB, and a key press boots it back (verified 2025-11-14) |
 | latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
 Current board state: **both halves run the current image and are paired.**
@@ -288,11 +288,13 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
    **Idle sleep is implemented** (`fw/src/power.rs`, see `README.md` § "Idle
    sleep"): two minutes without a key change on either half parks the MCU in
    System OFF, links and USB are closed cleanly first, any key press boots it
-   again.  Not yet verified on hardware — the wake-up arming itself is the same
-   one the battery cutoff uses.  Open question worth measuring: the boot on wake
-   (~0.3–1 s) and the swallowed first key press; a `peripheral_latency`-style
-   "light sleep" (radio off, RAM kept) would avoid both if System OFF turns out
-   to be too slow in practice.
+   again.  **Works on both halves** (flashed and observed 2025-11-14): the log
+   shows the clean link teardown, the half leaves USB, and a key press boots it
+   back; the same arming is what the battery cutoff would use, so that wake path
+   is exercised too.  Still worth judging in daily use: the boot on wake
+   (~0.3–1 s) and the swallowed first key press.  A "light sleep" that only
+   stops the radio and the scan (RAM kept, `peripheral_latency`) would avoid both
+   if System OFF turns out to be too slow in practice.
 5. **Wireless-first sanity**: reports go BLE first, USB fallback.  If a host is
    connected while the cable is in, the cable no longer types — intended, but
    worth an explicit toggle key eventually (see 4).
