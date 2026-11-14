@@ -135,6 +135,12 @@ say "==> bootloader drive: $label ($dev)"
 
 # ---------------------------------------------------------------- 3./4. write
 
+# A mount left over from a previous cycle (the device vanished while the volume
+# was still mounted) would shadow the new one: drop it first.
+if findmnt -n "$dev" >/dev/null 2>&1; then
+    udisksctl unmount -b "$dev" >/dev/null 2>&1 || true
+fi
+
 udisksctl mount -b "$dev" 2>&1 | sed 's/^/    /' || true
 mnt=$(lsblk -no MOUNTPOINT "$dev" | head -n1)
 [ -n "$mnt" ] || die "could not mount $dev (is udisks/polkit unhappy?)"
@@ -145,11 +151,20 @@ mnt=$(lsblk -no MOUNTPOINT "$dev" | head -n1)
 say "==> writing $(basename "$image") to $mnt"
 
 # The bootloader re-enumerates as soon as the last block lands, so dd's final
-# fsync may report EIO even though the image was taken.  The volume check
-# below is what decides success.
-dd if="$image" of="$mnt/$(basename "$image")" bs=32k oflag=direct status=none \
-    || say "    (dd reported an error - usually the bootloader rebooting on the last block)"
+# fsync reports EIO even though the image was taken -- that is the signal the
+# bootloader acts on, and the volume check below is what decides success.
+#
+# `oflag=direct` keeps the image out of the page cache, but the FAT *metadata*
+# (the directory entry with the file size) is metadata and still goes through
+# it: if the bootloader resets before that is flushed, the volume holds a
+# truncated file and the bootloader ignores it.  `conv=fsync` flushes metadata
+# as part of the write, and unmounting straight afterwards gives the host a last
+# chance to write it while the device is still there (instead of the kernel
+# complaining "unable to read boot sector to mark fs as dirty" after the reset).
+dd if="$image" of="$mnt/$(basename "$image")" bs=32k oflag=direct conv=fsync status=none 2>/dev/null \
+    || say "    (bootloader took the last block and reset - expected)"
 sync || true
+udisksctl unmount -b "$dev" >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- 5. verify
 
