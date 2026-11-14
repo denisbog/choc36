@@ -80,8 +80,13 @@ pub fn address_of(side: Side) -> Address {
 const SPLIT_CENTRAL: Side = Side::Left;
 
 /// Max number of connections and L2CAP channels (one central, signal + att).
-const CONNECTIONS_MAX: usize = 1;
-const L2CAP_CHANNELS_MAX: usize = 2;
+const CONNECTIONS_MAX: usize = 2;
+/// The left half holds two links at once: the HID host (peripheral) and the
+/// other half (central).  Each connection needs two L2CAP channels (signal +
+/// ATT), and with the old limits (1 connection, 2 channels) the split central
+/// simply could not be created while a host was connected -- which is why the
+/// cross-hand layers only worked with no host link at all.
+const L2CAP_CHANNELS_MAX: usize = 4;
 
 /// L2CAP MTU and buffers for the controller.
 ///
@@ -389,8 +394,15 @@ pub async fn run(
     }
 
     loop {
-        // Accept a central (host or the other half).
-        let first = match advertise(name, &mut peripheral, &server).await {
+        // Accept one central (the HID host, or the other half's split link).
+        //
+        // Deliberately one at a time: the half that serves the split (the right
+        // one) must stay reachable, and the half that types (the left one) can
+        // hold the host link *and* be the split central, because those are
+        // different roles.  Trying to keep a second peripheral slot alive while
+        // serving the first tore the split down in practice, which killed the
+        // cross-hand layers (numpad, arrows, home-row mods across hands).
+        let conn = match advertise(name, &mut peripheral, &server).await {
             Ok(conn) => conn,
             Err(_e) => {
                 warn!("BLE: advertising failed");
@@ -399,48 +411,17 @@ pub async fn run(
             }
         };
         info!("BLE: connected");
-        if first.raw().set_bondable(true).is_err() {
+        if conn.raw().set_bondable(true).is_err() {
             warn!("BLE: could not set bondable");
         }
         CONNECTED.store(true, Ordering::Release);
-        if let Ok(task) = conn_params_task(first.raw().clone(), stack) {
+        if let Ok(task) = conn_params_task(conn.raw().clone(), stack) {
             spawner.spawn(task);
         } else {
             warn!("BLE: connection parameter task busy");
         }
 
-        // Serve it *while* advertising for a second connection: with a single
-        // slot the host could lock the other half out of the split link (and
-        // with it out of the cross-hand layers, the numpad included).
-        let mut second = None;
-        match embassy_futures::select::select(
-            serve(&server, &first, stack, &storage, reports),
-            advertise(name, &mut peripheral, &server),
-        )
-        .await
-        {
-            embassy_futures::select::Either::First(()) => {
-                info!("BLE: connection ended");
-            }
-            embassy_futures::select::Either::Second(Ok(conn)) => {
-                info!("BLE: second central connected");
-                if conn.raw().set_bondable(true).is_err() {
-                    warn!("BLE: could not set bondable");
-                }
-                CONNECTED.store(true, Ordering::Release);
-                // Both links are served until one of them goes away.
-                embassy_futures::select::select(
-                    serve(&server, &first, stack, &storage, reports),
-                    serve(&server, &conn, stack, &storage, reports),
-                )
-                .await;
-                conn.raw().disconnect();
-                second = Some(());
-            }
-            embassy_futures::select::Either::Second(Err(_)) => {
-                warn!("BLE: could not advertise for a second connection");
-            }
-        }
+        serve(&server, &conn, stack, &storage, reports).await;
 
         MUTED.store(false, Ordering::Release);
         SPLIT_UP.store(false, Ordering::Release);
@@ -448,10 +429,9 @@ pub async fn run(
         // does not close it).  Tear it down explicitly: re-advertising while a
         // connection is still alive leaves the half silent and unreachable until
         // it is power-cycled.
-        first.raw().disconnect();
+        conn.raw().disconnect();
         CONNECTED.store(false, Ordering::Release);
         info!("BLE: disconnected");
-        let _ = second;
         // Give the controller a moment to process the disconnect before the next
         // advertising set is created.
         Timer::after_millis(200).await;
