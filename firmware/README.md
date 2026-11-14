@@ -1,4 +1,4 @@
-# choc36 firmware — Miryoku over USB (Rust + embassy)
+# choc36 firmware — Miryoku over USB and BLE (Rust + embassy)
 
 Firmware for one half of the 3×5+3 split Choc keyboard in this repository
 (MINI nRF52840, XIAO pinout, 4×5 COL2ROW matrix, hot-swap Choc sockets).
@@ -41,6 +41,9 @@ firmware/
 | ROW1 | P1.13 | D8 | home row |
 | ROW2 | P1.14 | D9 | bottom row |
 | ROW3 | P1.15 | D10 | thumbs |
+| VBAT_EN | P0.14 | — | module's `READ_BAT_ENABLE`, held LOW: enables the battery divider |
+| VBAT | P0.31 | — | AIN7, module's battery divider (1 M / 510 k) → SAADC |
+| (spare) | P0.05 | D5 | free analog pin, for an external battery divider on modules without one |
 
 Diodes are **COL2ROW** (anode on the switch/column side, cathode on the row),
 so the matrix is scanned by driving one column **high** at a time and reading
@@ -75,22 +78,68 @@ The image is ~26 KB (flash), ~3 KB RAM.
 
 ## Flash / DFU
 
-The Seeed/Adafruit bootloader on the module is a UF2 device:
-
-1. Put the module in bootloader mode:
-   * double-tap its **reset** button, **or**
-   * from the keyboard: hold the **bottom-outer pinky** (`Z` / `/`, the Button
-     layer) and press the **top inner-index key** (`B` / `J`) — the firmware
-     writes `GPREGRET = 0x57` and resets.
-2. A USB drive appears (`XIAO-SENSE` / `NRF52BOOT`).
-3. Copy the image:
+The Seeed/Adafruit bootloader on the module is a UF2 device.  One command does
+the whole thing over the cable, no button press:
 
 ```sh
-cp dist/choc36-left.uf2 /media/$USER/XIAO-SENSE/
+./tools/flash.sh right          # build + reset + write + verify
+./tools/flash.sh left --no-build
+```
+
+It builds `dist/choc36-<half>-ble.uf2`, asks the running firmware for the
+bootloader, waits for the `XIAO-SENSE` volume, mounts it, writes with
+`dd … oflag=direct`, waits for the volume to vanish (the bootloader accepted the
+image) and then checks that `1209:0001 choc36 keyboard (<half>)` came back.
+
+How the reset over USB works (`fw/src/usb_dfu.rs`), while the half runs the
+application:
+
+* **`printf DFU > /dev/ttyACMx`** — the CDC serial (the second USB interface,
+  see [Logging over USB](#logging-over-usb)) doubles as a control channel: the
+  firmware sees `DFU`, writes `GPREGRET = 0x57` and resets.
+* **1200-baud touch** — `stty -F /dev/ttyACMx 1200` then closing the port (the
+  Arduino/Adafruit convention) does the same, so generic tooling works too.
+
+Both end in the same `enter_bootloader()` the key combo and the fault handlers
+use, so the board can never end up dark.  Before the bootloader drop, or if the
+firmware is wedged, the old ways still work:
+
+* double-tap the module's **reset** button, or
+* hold the **bottom-outer pinky** (`Z` / `/`, the Button layer) and press the
+  **top inner-index key** (`B` / `J`).
+
+Then copy the image yourself if you want:
+
+```sh
+cp dist/choc36-left-ble.uf2 /media/$USER/XIAO-SENSE/
 ```
 
 The same route works for the bootloader's serial/BLE DFU; the UF2 file is just
-a container for `payload at 0x27000` (family `0xADA52840`).
+a container for `payload at 0x27000` (family `0xADA52840`).  Note that `dd`'s
+final `fsync` reporting `EIO` is normal: the bootloader re-enumerates as soon as
+the last block lands.
+
+### Logging over USB
+
+The firmware has a second USB interface, a CDC-ACM serial (`/dev/ttyACM1` or
+whatever is free), that carries the `defmt` frames — no debug probe needed:
+
+```sh
+ls -l /dev/serial/by-id/                      # find the choc36 port
+cd firmware
+defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw \
+    serial --path /dev/ttyACM1
+```
+
+`defmt-print` decodes against the ELF of the image that is *actually running*, so
+rebuild after switching halves (`build.sh` leaves the `<half>` you built last in
+`target/`).  The logger copies each frame into a queue and drops frames when the
+host is not reading, so logging can never stall scanning or USB HID.
+
+The interface is built by default (`usb-log` feature).  For a probe session use
+`cargo build --release --no-default-features --features right,ble,rtt-log` and
+`probe-rs run` instead — RTT and the USB serial are mutually exclusive (defmt has
+exactly one global logger).
 
 ### SWD / probe-rs
 
@@ -107,9 +156,60 @@ The module's red LED (`P0.26`, inside the XIAO) is the only status output:
 
 | LED | meaning |
 |---|---|
-| off | the firmware did not get past clock/`embassy_nrf::init` |
-| blinking (2 Hz) | running, but the host has not configured the USB device |
+| off | USB build: the firmware did not get past clock/`embassy_nrf::init`; BLE build: no link, done advertising (or a central is connected) |
+| blinking (2 Hz) | running, waiting for a link (BLE build only blinks for the first 30 s after boot) |
 | on | USB configured — typing works |
+| short blink every 5 s | battery low (< 3.6 V) |
+| three fast blinks, then dark | battery at the cutoff: the MCU is going to System OFF |
+
+In the BLE build the LED is dark while a central is connected, so a wireless
+half on battery does not burn power on a status light.
+
+## Battery monitoring and cutoff
+
+`fw/src/battery.rs` samples the cell every 30 s (every 2 s for the first three
+readings after boot) and parks the MCU in **System OFF** (~1.5 µA) before the
+cell is damaged.  The on-board charger only protects against *over*charge; the
+3.3 V regulator drops out around 3.4 V, so without this the nRF happily drains a
+Li-ion cell to 0 V, which is where the fire risk on the *next* charge comes
+from.
+
+| threshold | value | action |
+|---|---|---|
+| `WARN_MV` | 3600 mV | LED blinks briefly every 5 s, keyboard keeps working |
+| `CUTOFF_MV` | 3450 mV, 3 readings in a row | three fast blinks, then System OFF |
+| `RECOVER_MV` | 3700 mV | clears a low reading; the charger rail jumps above this the moment USB is plugged in |
+
+Details worth knowing:
+
+* **Sense source** (`battery::SOURCE`, default `ModuleDivider`): the XIAO-style
+  module carries `BAT+ --1 M-- P0.31 --510 k-- GND`, switched by P0.14
+  (`READ_BAT_ENABLE`, active low).  The firmware holds P0.14 low for its whole
+  lifetime and enables the SAADC only for the ~1 ms of a reading, so the
+  divider costs 2.3 µA and the ADC costs nothing between samples.
+  `SOURCE = ExternalDivider` switches to a divider wired to D5 (P0.05) for
+  modules that have none.
+* **Unreadable is safe**: readings outside 2.0–4.6 V (no divider, no cell, a
+  clamped pin) are ignored and the log says
+  `battery voltage unreadable ... cutoff disabled`.  The keyboard never shuts
+  down because of a bogus measurement.
+* **Wake-up**: System OFF cannot be woken by USB (the nRF52840 only wakes on
+  the GPIO `DETECT` signal, NFC or reset), so pressing a key is what brings the
+  board back.  The columns are re-armed as pulled-up inputs with `SENSE=LOW`
+  and the rows are driven low, which makes any key do it — the naive
+  columns-up/rows-down arrangement only reaches ~1.9 V on the column and is
+  inside the undefined input band.  On wake the firmware boots normally,
+  re-measures, and goes straight back to sleep if the cell is still empty; if
+  USB was plugged in meanwhile the charge rail reads high and it stays on.
+* The cutoff is skipped while the reading is above `RECOVER_MV`, which is the
+  normal case on USB, so a half on a charger is never cut off.
+
+To see it work: run `probe-rs run --release` (RTT) and watch
+`battery 3987 mV` lines; to force the cutoff without draining a cell, raise
+`CUTOFF_MV` above the current reading, flash, and watch the blinks and the
+`over-discharge protection, entering system OFF` log line — then press a key to
+come back.
+
 
 > The `0x27000` offset is not optional: the bootloader keeps the MBR + S140
 > softdevice below it.  Flashing an image linked at `0x0` leaves the board dead
@@ -233,17 +333,46 @@ wirelessly on its own:
 * Advertising: connectable, name `choc36 left` / `choc36 right`, appearance
   keyboard, HID service UUID in the advert.  Address is a fixed random address
   per half (no static-random cycling yet).
-* **Output selection**: while the USB host has the device configured, reports
-  go to USB; otherwise to BLE if a central is connected.  So one image works
-  wired (charging) and wireless.
-* Pairing: no encryption is requested on the HID characteristics yet, so a
-  Linux host connects without pairing (`bluetoothctl connect <addr>`); bonds
-  live in RAM only, so after a power cycle the host has to reconnect.  For
-  macOS/Windows (and to persist bonds) the next step is `permissions(encrypted)`
-  plus bond storage in flash — the trouble example shows the
-  `sequential-storage` pattern, `nrf-sdc`'s `mpsl::Flash` can host it.
-* For battery operation: nothing busy-waits (the executor sleeps when idle), but
-  connection interval / power tuning is not done yet.
+* **Output selection**: reports go to BLE while a central is connected; USB
+  when no central is connected but the USB host has configured the device.  So
+  one image works wired (charging) and wireless; while a BLE central is linked,
+  the cable does not type (see the `Output Toggle` note in `TASKS.md`).
+* **Real-time split**: the trouble host runner and `mpsl.run()` run as their own
+  `embassy_executor` tasks, not joined with the 1 kHz matrix scan and the USB
+  futures.  USBD is moved to the lowest interrupt priority so its handler cannot
+  delay MPSL's `RADIO`/`TIMER0`/`RTC0` handlers.
+* **Link setup**: the controller uses a 251-byte L2CAP MTU and 4/4 TX/RX queues;
+  after connecting, a background task requests 15–30 ms connection intervals
+  with a 4 s supervision timeout (L2CAP peripheral path, 2 s timeout).
+* **Pairing and encryption** (this is what makes HOGP hosts accept the
+  keyboard): every HID characteristic is `permissions(encrypted)` and the two
+  `2908` report-reference descriptors are `read = encrypted`, so a central pairs
+  on first use.  The half is Just Works (`IoCapabilities::NoInputNoOutput`) and
+  bondable; a Linux host does it with `bluetoothctl pair <addr>` (or the
+  desktop's Bluetooth panel) and then gets `choc36 right Keyboard` /
+  `… Mouse` input nodes from the kernel's HOGP/uhid support.
+  Without encryption BlueZ does *not* read or subscribe at all — it drops the
+  link with HCI status `0x05` (authentication failure) and reports the aborted
+  GATT operation as ATT `0x0e`, which is what used to look like a broken
+  attribute server.
+* **Bonds are kept in flash**: two 4 KB pages at `0xE0000..0xE2000` (just below
+  the UF2 bootloader) hold one postcard-serialised `BondInformation` via
+  `sequential-storage` over `nrf_sdc::mpsl::Flash`, so a paired host reconnects
+  and re-encrypts after a power cycle *and* after a UF2 update (the bootloader
+  only rewrites the application region).  A device that lost its bond store
+  while the host kept its bond shows `Long term key request reply failed` and
+  the link drops once — unpair on the host and pair again.
+* **Security RNG**: `trouble-host` 0.8.0 seeds its security manager with a
+  constant, so `vendor/trouble-host` (wired in with `[patch.crates-io]`, see
+  `vendor/trouble-host/PATCHES.md`) makes `Stack::set_random_generator_seed`
+  public; the firmware seeds it with 32 bytes from `LeRand` (the controller's
+  hardware RNG) before anything can connect.  Drop the patch once upstream
+  exposes the same API.
+* For battery operation: nothing busy-waits (the executor sleeps when idle), the
+  LED goes dark once a central is connected, and the BLE build no longer resets
+  into the bootloader when USB stays unconfigured (the USB-only build does).
+  Connection interval tuning is just the 15–30 ms request above; peripheral
+  latency is still to do.
 
 ### Testing the BLE image
 
@@ -253,10 +382,14 @@ bluetoothctl connect <addr>          # subscribes to the input reports
 sudo evtest /dev/input/eventX        # keys should arrive here
 ```
 
-On hardware the stack comes up and the HID service is discovered, but the link
-drops right after service discovery — see [`TASKS.md`](TASKS.md) for the state,
-the hypotheses to try next and the DFU checklist used for every firmware
-change.
+On hardware the stack comes up, the HID service is discovered and the link now
+stays up (the first BLE image dropped right after service discovery).  The
+fixes are the spawned BLE tasks, the USBD interrupt priority, the larger L2CAP
+buffers and the connection-parameter request; the left half runs that image.
+HID notifications are still blocked on this host: BlueZ reads/CCCD writes fail
+with ATT `0x0e`, so use a phone/tablet or wait for the GATT fix.  See
+[`TASKS.md`](TASKS.md) for the hardware log, the `0x0e` debug steps and the DFU
+checklist used for every firmware change.
 
 ## Bluetooth split (future)
 
@@ -287,6 +420,12 @@ to the central half's engine with `Side::Right`, switching `Mode::Solo` →
   bootloader, so the board can never end up dark and unflashable.  The faulting
   PC/LR are parked in `FAULT_PC`/`FAULT_LR` and can be read over SWD
   (`probe-rs read --chip nRF52840_xxAA b32 <addr> 1`).
+* **Clean DFU reboot:** the UF2 bootloader can hand over with `POWER`'s USB
+  VBUS interrupts still enabled and pending.  `clear_stale_power_events()`
+  disables them, clears the events, and resets USBD before the driver starts;
+  without it the board could stay dark after a UF2 update until a debugger
+  reset (in the BLE build the stale event livelocked MPSL's shared
+  `CLOCK_POWER` interrupt).
 * **Scan pacing** uses `embassy-time` on the RTC1 driver (1 ms per matrix scan,
   ~1 kHz measured).  Reports are pushed into an `embassy-sync` channel and
   written by a separate future, so a stalled USB host never blocks scanning.
@@ -328,3 +467,6 @@ Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant
 | some keys dead | a column or row net unsoldered: `../tools/measure_fp.py` and the schematic give the pad |
 | wrong key for the same physical position | wrong `SIDE`: rebuild with `--features right` |
 | half locks up when unplugged from a host | none: reports are queued and dropped, scanning never blocks on USB |
+| BLE link drops right after connecting, ATT `0x0e` on every read | the link is not encrypted: pair the device (BLE HID is `permissions(encrypted)`), otherwise BlueZ refuses GATT work and drops with HCI `0x05` |
+| log says `Long term key request reply failed, no long term key` | the host kept its bond but the half has none (fresh or wiped bond store): unpair on the host (`bluetoothctl remove <addr>`) and pair again |
+| paired, but no `choc36 …` input node appears | the host's HOGP plugin did not bind: check `ServicesResolved`, re-pair, or restart `bluetoothd` |

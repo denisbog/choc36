@@ -1,7 +1,12 @@
 # BLE bring-up — task state and next steps
 
-Living hand-off note.  Update it when something moves.  Last update: left half
-running the first `--features ble` image, Bluetooth partially working.
+Living hand-off note.  Update it when something moves.  Last update: ~~BLE HID
+is blocked~~ — **pairing + encryption are implemented and the keyboard works
+wirelessly**.  The old ATT `0x0e` was never a broken attribute server: BlueZ
+refuses to read or subscribe on an unencrypted HID link, drops the connection
+with HCI `0x05` (authentication failure) and reports the aborted operation as
+ATT `0x0e`.  Also added since: reset into the bootloader over USB, defmt logging
+over a USB serial interface (no probe needed), and bond storage in flash.
 
 ## Where we are
 
@@ -12,12 +17,119 @@ running the first `--features ble` image, Bluetooth partially working.
 | DFU / UF2 updates | **works** | flashed left (USB), left (BLE), right via `XIAO-SENSE` drive; `GPREGRET=0x57` entry verified |
 | BLE stack up (MPSL + SDC + trouble-host) | **works** | scans as `choc36 left` `[FF:E4:05:08:8F:FF]` |
 | GATT HID service discovered by the host | **works** | BlueZ: `Connected: yes`, `UUID 00001812`, `ServicesResolved` |
-| BLE link stability | **broken** | link drops right after service discovery (`LE.Disconnected … Connection timeout`), then reconnects |
-| HID reports over BLE | **unverified** | needs a stable link + a host that binds HOGP; this laptop's BlueZ 5.87 does not create a HID input node for the BLE service |
-| latest image (`881b614`: BLE-first output + connect beacon) | **built, not flashed** | `dist/choc36-left-ble.uf2`, 146 688 B |
+| BLE link stability | **works on hardware** | stayed connected 40+ s after `ServicesResolved`; reconnects cleanly; connection parameters accepted.  Old image dropped with `LE.Disconnected … Connection timeout` |
+| Pairing / encryption (Just Works) | **works on hardware** | `bluetoothctl pair` → `Pairing successful`, `Paired: yes`, firmware log `BLE: pairing complete, security true, bond true` + `BLE: link encrypted` |
+| HID reports over BLE | **works on hardware** | after pairing the reads and CCCD writes arrive (`read 0x0009`, `write 0x0012`, `write 0x0016`) and the kernel creates `choc36 right Keyboard` + `… Mouse` (HOGP/uhid, event29/event30) |
+| Bonds in flash | **works on hardware** | `0xE0000..0xE2000` via `sequential-storage`; after a UF2 update the log shows `restored the stored bond` and BlueZ re-encrypts with `[smp] Encrypted using bond`, no re-pairing |
+| Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
+| DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
+| latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
-Current board state: not on USB, not advertising (unplugged) — nothing is
-reachable until it is powered again.
+Current board state: **both halves run the current image and are paired.**
+
+* Left half — on USB (`1209:0001 choc36 keyboard (left)`, CDC log port
+  `if01`/`/dev/ttyACM2`) and paired as `choc36 left` `[FF:E4:05:08:8F:FF]`
+  (`Pairing successful`, `Paired: yes`, encrypted, `bond stored in flash`,
+  HOGP nodes `choc36 left Keyboard` / `… Mouse`).  Flashed 2025-11-14 with
+  `tools/flash.sh left` (the half sat in DFU from a reset-button double-tap,
+  since the previous image predates the USB reset watchdog).
+* Right half — same image, paired as `choc36 right` `[FF:E4:05:08:8F:FE]`, bond
+  in flash; currently unplugged (no battery yet).
+
+A paired half types over BLE while a central is connected and over USB
+otherwise — the cable is silent as long as the link is up.
+
+## What changed since the first BLE image (`3f82bcb`)
+
+The link-stability hypotheses were implemented in one pass; each change is independent
+enough to bisect if the link still drops.
+
+1. **BLE has its own executor tasks** (`fw/src/ble.rs`).  The trouble host
+   runner and `mpsl.run()` are now spawned from `ble::run` instead of being
+   joined with the 1 kHz matrix scan, USB and the report writer in the main
+   task.  The host stack and its resources live in `StaticCell`s so the spawned
+   tasks can borrow them for `'static`.
+2. **Connection parameters are requested after connect** (`CONN_PARAMS`):
+   interval 15–30 ms, latency 0, supervision timeout 4 s, sent with
+   `update_connection_params` (the peripheral/L2CAP path) from a small
+   `conn_params_task` 150 ms after connect, with a 2 s timeout.  A refused or
+   unanswered request only logs a warning and the link keeps the central's
+   choice; GATT is serviced in the main task the whole time.
+3. **L2CAP/ATT buffers raised**: MTU 72 → 251, TX/RX queues 3 → 4 (SDC
+   `buffer_cfg` and `HostResources` unchanged otherwise).
+4. **USBD moved to the lowest interrupt priority** in the `ble` build
+   (`lower_usbd_priority`, raw priority `0xE0` = P7).  MPSL keeps `RADIO`,
+   `TIMER0` and `RTC0` at P0; USBD used to share P0 and could delay radio
+   scheduling.
+5. **No advertising change**: legacy connectable advertising is already
+   `ConnectableScannableUndirected` (ADV_IND); an empty scan response is legal,
+   and trouble-host 0.8 has no separate "connectable, non-scannable,
+   undirected" variant for the legacy `advertise()` path.
+6. **DFU reboots itself** (`fw/src/main.rs`): `clear_stale_power_events()`
+   disables the `POWER` USB VBUS interrupts the UF2 bootloader leaves enabled
+   and clears the pending `USBDETECTED`/`USBREMOVED`/`USBPWRRDY` events, and
+   the USB peripheral/pull-up are reset before `Driver::new`.  This removes the
+   need for a `probe-rs reset` after every UF2 write.
+
+Also fixed for battery operation (part of the "wireless first" step below):
+
+* The `ble` build no longer resets into the UF2 bootloader when USB is not
+  configured.  On battery that is the normal state; the old 10 s timeout would
+  have parked the half in DFU.  The USB-only build keeps the timeout.
+* The status LED is dark while a BLE central is connected (and goes dark after
+  30 s of unsuccessful advertising) instead of blinking forever on battery.
+  USB configured still means steady on.
+
+Build and host tests exercised with these changes:
+
+```sh
+cd firmware
+./build.sh both ble                    # ≈148.5 kB payload on both halves
+(cd core && cargo test)                # 19 passed
+(cd fw && cargo build --release)       # USB-only build still clean
+(cd fw && cargo build --release --features right)  # and the right half
+```
+
+## Hardware result (left half, current image)
+
+Flashed over UF2 (`dd … oflag=direct`).  After the board received the
+`clear_stale_power_events` fix it came back on USB by itself — no debugger
+reset needed (before that fix it stayed dark until `probe-rs reset`).  With RTT
+logs from an SWD `probe-rs run` session:
+
+```
+0 [INFO ] choc36 firmware, side=left
+2 [INFO ] BLE: advertising as choc36 left
+3 [INFO ] BLE: connected
+6 [INFO ] BLE: connection parameters updated
+...
+12..29  BLE: gatt request / BLE: gatt replied   (service discovery)
+```
+
+* **Link stability: fixed.**  After `ServicesResolved: yes` the link stayed up
+  for 40+ s of polling (the old image dropped within ~10 s).  Disconnect and
+  reconnect cycles work.  The `Memory buffer too big` warning from `nrf-sdc`
+  (3408 B needed) is gone after sizing `sdc::Mem` to 4096.
+* **Connection parameters: accepted** (`BLE: connection parameters updated`),
+  so the 15–30 ms request does not break BlueZ.
+* **DFU reboot: fixed.**  The board now comes back on USB immediately after
+  the bootloader finishes a UF2 write, without `probe-rs reset`.  Root cause:
+  the bootloader leaves `POWER`'s USB VBUS interrupts enabled
+  (`INTEN = 0x388`), so `USBPWRRDY` feeds the shared `CLOCK_POWER` interrupt;
+  MPSL's clock handler does not clear it and the application livelocked in the
+  interrupt before reaching USB init.  `clear_stale_power_events()` now
+  disables the three USB interrupts and clears their events at the top of
+  `main`.
+* **GATT discovery: works** — the HID service is enumerated and the
+  characteristic/CCCD handles are visible to BlueZ.
+* **HID reports: still unverified.**  A D-Bus `ReadValue` on Device Name or HID
+  Information, and `StartNotify` on the report characteristics, end in ATT
+  error `0x0e` (sometimes after a disconnect/reconnect).  The firmware log shows
+  no corresponding `gatt request`, so the read/write is failing before or at the
+  host's GATT queue rather than in the attribute server.  `bluetoothctl` also
+  reports `Notifying: no` after `notify on`.  This is the next thing to debug;
+  it is independent of link stability and of the L2CAP MTU (reproduced with
+  72 and 251).
 
 ## Reproduce the current state
 
@@ -29,7 +141,7 @@ bluetoothctl scan on                   # "choc36 left" appears
 python3 tools/ble_check.py choc36      # connect, read HID info/report map, wait for notifications
 ```
 
-Observed with the first BLE image:
+What the previous image showed:
 
 ```
 [NEW] Device FF:E4:05:08:8F:FF choc36 left
@@ -39,64 +151,165 @@ Observed with the first BLE image:
 [CHG] LE.Disconnected - org.bluez.Reason.Timeout, Connection timeout
 ```
 
-## Hypotheses for the dropped link, in the order to try
+What to look for now: the link must stay up after `ServicesResolved: yes`.
+That is what the current image does; the remaining blocker is GATT value
+reads/writes (`0x0e`), not the link.
 
-1. **Scan loop starving the BLE side.** The keyboard future runs every 1 ms and
-   the USB/writer futures sit on channels; `runner_loop`/`mpsl`/`ble` are joined
-   with them in one executor task.  Try (a) `DEFMT_LOG=trace` and look for HCI
-   errors, (b) run the BLE futures as separate `#[embassy_executor::task]`s,
-   (c) temporarily raise `SCAN_PERIOD_MS` to 2–5 ms to see if the drop goes
-   away (that alone would confirm starvation).
-2. **Connection parameters.** The host picks them, but our controller config
-   (`peripheral_count(1)`, default params) may be too tight.  Check with `btmon`
-   (needs root) or trouble's logs; try `conn.raw().update_connection_parameters`
-   or setting defaults via the SDC/trouble config.
-3. **SDC buffers / ATT MTU.** `L2CAP_MTU = 72`, `L2CAP_TXQ/RXQ = 3`,
-   `buffer_cfg(72, 72, 3, 3)`.  Try 251-byte MTU and 4/4 queues; the HID
-   reports are tiny but the MTU exchange may be what times out.
-4. **Interrupt priorities.** USBD is left at the default priority while MPSL
-   wants the high-priority slots (`RADIO`, `TIMER0`, `RTC0`, `CLOCK_POWER`).
-   Set `interrupt::USBD` to the lowest priority in the `ble` build and see.
-5. **Advertising payload.** `Advertisement::ConnectableScannableUndirected` with
-   an empty scan response; try `ConnectableUndirected` (no scan response) or ask
-   a phone to connect instead of BlueZ.
+## If the link drops again
+
+Try these in order; each isolates one of the changes above.
+
+1. **Verify the priority fix took effect.**  Read `NVIC.IPR` for USBD (IRQ 39,
+   `IPR[39]`) over SWD; it should read `0xE0`.  Also check that MPSL still owns
+   `RADIO`/`TIMER0`/`RTC0` at P0.
+2. **Look for MPSL/SDC errors.**  `DEFMT_LOG=trace cargo run --release
+   --features ble` with the probe attached; watch for HCI errors, advertising
+   failures, or `BLE: connection parameter update failed`.
+3. **Bisect the buffers.**  Put `L2CAP_MTU` back to 72 and queues to 3
+   (`fw/src/ble.rs`).  If the drop goes away, the SDC memory or packet pool is
+   too small for 251/4/4; then try 128/4/4 before giving up on a larger MTU.
+4. **Bisect the parameter request.**  Skip the `update_connection_params` call.
+   A bad interval/timeout request can make the central drop the link.
+5. **Check the central side.**  `sudo btmon` shows the L2CAP connection
+   parameter update request/response and the disconnect reason.  Try a phone or
+   macOS: BlueZ 5.87 on this laptop never binds HOGP, so it cannot prove typing.
+6. **Re-test the executor split.**  If the link is still unstable, join the
+   runner/MPSL back into the main task temporarily (`join3`) to see whether the
+   spawned tasks changed anything.
 
 Useful reference: `nrf-sdc`'s README example and trouble's
 `examples/nrf52/src/bin/ble_bas_peripheral*.rs` (same wiring, known good).
 
+## Measured 2025-11-14 (right half, clean discovery, ATT level)
+
+`tools/attprobe.py` and `tools/notify_test.py` (dbus-fast / bleak) do a fresh
+connection and talk to the attribute handles BlueZ discovered.  Findings:
+
+| operation | result |
+|---|---|
+| connect, service/characteristic discovery | **works** (`ServicesResolved: yes`, 3 services, 6 characteristics, CCCD + Report Reference on both report characteristics) |
+| `ReadValue` on **HID Information** (handle 8) | ATT `0x0e`, link drops right after |
+| `ReadValue` on **Device Name** (handle 2, GAP service, *not* our table) | ATT `0x0e` as well |
+| `StartNotify` on a report characteristic (CCCD write) | ATT `0x0e`, link drops |
+| link after the first failed ATT transaction | gone; BlueZ reports `Not connected` for everything after it |
+| advertising afterwards | **often does not come back** — the half stays on USB (`1209:0001`, same USB device number, no reset, no DFU) but is no longer discoverable until it is power-cycled |
+
+Consequences:
+
+* This is not a `Report Map`/`HID` table problem: trouble-host's own **GAP
+  Device Name** fails the same way, so every ATT read (and CCCD write) dies at
+  the host-stack level, not in the HID description.
+* `0x0e` (`AttErrorCode::UNLIKELY_ERROR`) is generated in exactly one place in
+  trouble-host 0.8.0 (`src/attribute.rs:337`: a *read* of a `ClientSpecific`
+  attribute), which does not match a Device Name read — so BlueZ is most likely
+  reporting a failed/timed-out ATT transaction, i.e. the firmware never answers.
+* Because it reproduces with a clean BlueZ cache, other hosts (phone/macOS)
+  should fail too; "test on a phone" is no longer the way to get a working
+  keyboard out of the current image.
+* The permanent loss of advertising suggests a second bug: `gatt_events` and
+  `notify_reports` are `select`ed against each other (`fw/src/ble.rs`), so when
+  one of them returns early the connection is not torn down and the loop goes
+  back to `advertise()` while a connection is still alive.
+
+Next steps that need no host-side guesswork — get the firmware's own event log:
+
+1. Attach the CMSIS-DAP probe (`c251:f001`) to the half's SWD pads and
+   `cd fw && DEFMT_LOG=trace cargo run --release --features ble --chip nRF52840_xxAA`,
+   then run `tools/attprobe.py`: the log must show whether the Read Request
+   reaches `conn.next()` / whether `event.accept()` or `reply.send()` fails.
+2. Make the BLE task robust regardless: log every `GattConnectionEvent`,
+   tear the connection down explicitly instead of falling through `select`,
+   and re-create the advertiser with a backoff so a failed transaction can
+   never leave the half silent.
+3. Only then revisit HOGP: BlueZ will not bind the HID profile for a device
+   whose CCCD writes fail, which is why no `event-kbd` node appears.
+
+## Debug the GATT `0x0e`
+
+Everything the link needs is in place; this is the remaining blocker for HID
+reports over BLE.  Reproduced with MTU 72/3/3 and 251/4/4, and with the
+connection-parameter task disabled, so neither buffer sizing nor the L2CAP
+parameter update causes it.
+
+1. **Force a clean discovery, then read.**  `bluetoothctl remove <addr>`, scan,
+   `connect`, wait for `ServicesResolved: yes`, then `gdbus call … ReadValue`.
+   With a stale BlueZ cache the read can hang instead of failing.
+2. **Watch firmware GATT events.**  Temporarily log `GattConnectionEvent::Gatt`
+   (the current image only logs failures).  In the failing read the log shows
+   *no* request at all, while service discovery shows request/replied pairs —
+   so the request is lost before `gatt_events`, not rejected by the attribute
+   server.
+3. **Try another central.**  A phone/tablet/macOS or a second Linux host with a
+   clean BlueZ cache.  If reads work there, this is a BlueZ 5.87 ATT/HOGP
+   interaction rather than the firmware.
+4. **Check the HID/GATT profile.**  BlueZ does not bind HOGP here, so try a
+   central that does (Android/nRF Connect) and subscribe to report 0x2a4d.
+5. **If it reproduces everywhere**, instrument `trouble_host`'s
+   `ConnectionManager::post_gatt`/`host.rs` ACL path (the GATT channel is
+   `L2CAP_RX_QUEUE_SIZE` deep) and check whether the read PDU is dropped with
+   `OutOfMemory` or delivered on the wrong handle after a reconnect.
+
 ## Host-side limitation
 
 This laptop's BlueZ 5.87 never binds a HOGP device for the BLE HID service, so
-"does typing work over BLE" cannot be answered here.  Options: verify on a
-phone/tablet/macOS, or use `tools/ble_check.py` (bleak) which subscribes to the
-report characteristics directly and prints notifications — that is enough to
-prove the firmware side.
+"does typing work over BLE" cannot be answered here.  `tools/ble_check.py`
+(bleak) does connect and lists the HID characteristics, but it currently fails
+at the same GATT `0x0e` when reading HID information or enabling notifications.
+Once that is fixed it is the right host-side proof (it subscribes to the report
+characteristics directly); until then, verify on a phone/tablet/macOS.
 
-## Next implementation steps (after the link is stable)
+## Next implementation steps
 
-1. **Security**: HOGP hosts expect an encrypted link.  Add
-   `permissions(encrypted)` to the HID characteristics, Just-Works pairing
-   (`set_io_capabilities`), `conn.raw().set_bondable(true)`, and LE Secure
-   Connections crypto (trouble's `security` feature + `embassy-crypto`).
-2. **Bond persistence**: store bonds in flash so a host does not re-pair on
-   every power cycle — trouble's example uses `sequential-storage` over
-   `nrf_sdc::mpsl::Flash` (`Flash::take(mpsl, p.NVMC)`).
-3. **Battery/power**: connection-interval tuning, LED off by default, keep USB
-   polling off while unplugged, and (optionally) a Miryoku `Output Toggle` key —
-   `u_out_tog`/`bt_sel_*` in the layer tables are currently no-ops and would fit
-   the USB↔BLE switch.
-4. **Wireless-first sanity**: reports go BLE first, USB fallback.  If a host is
+1. ~~**GATT value reads/writes** (the `0x0e`)~~ — solved, it was the missing
+   encryption (see "Measured 2025-11-14" and the paragraph at the top).
+2. ~~**Security**~~ — done: `permissions(encrypted)` on the HID
+   characteristics, Just Works (`IoCapabilities::NoInputNoOutput`),
+   `set_bondable(true)`, LESC crypto from trouble's `security` feature.
+3. ~~**Bond persistence**~~ — done: `sequential-storage` over
+   `nrf_sdc::mpsl::Flash` in the pages `0xE0000..0xE2000`, postcard-serialised
+   `BondInformation`.  Survives UF2 updates (they only rewrite the application).
+   Remaining nit: bonds are not removed when a peer drops them — trouble raises
+   `GattConnectionEvent::BondLost`, which is only logged today; it should delete
+   the flash entry and re-allow pairing.
+4. **Battery/power**: connection-interval tuning (the 15–30 ms request above is
+   the first step), `peripheral_latency` once the host accepts it, and
+   (optionally) a Miryoku `Output Toggle` key — `u_out_tog`/`bt_sel_*` in the
+   layer tables are currently no-ops and would fit the USB↔BLE switch.  The LED
+   and the unplugged-USB-reset problems are already addressed.
+   **Over-discharge cutoff is implemented** (`fw/src/battery.rs`, see
+   `README.md` § "Battery monitoring and cutoff").  Still to verify on
+   hardware: that this "Super 52840" clone really carries the XIAO battery
+   divider (1 M/510 k on P0.31, gated by P0.14) — watch the RTT log for
+   `battery <n> mV`; if it says `unreadable`, switch `battery::SOURCE` to
+   `ExternalDivider` and wire 1 M/2 M from BAT+ to D5 (P0.05).  Also worth
+   adding later: a BLE Battery Service (0x180F) fed from the same reading.
+5. **Wireless-first sanity**: reports go BLE first, USB fallback.  If a host is
    connected while the cable is in, the cable no longer types — intended, but
-   worth an explicit toggle key eventually.
-5. **Later**: Bluetooth split link (`Mode::Split` is ready in the engine; see
+   worth an explicit toggle key eventually (see 4).
+6. **Later**: Bluetooth split link (`Mode::Split` is ready in the engine; see
    `README.md` § "Bluetooth split (future)").
 
 ## DFU checklist — run after every firmware change
 
+**One command, no button press** (needs firmware with `fw/src/usb_dfu.rs`, i.e.
+this revision or later):
+
+```sh
+./tools/flash.sh right          # build, reset over USB, write, verify
+```
+
+It sends `DFU` to the half's CDC serial, falls back to a 1200-baud touch, mounts
+the `XIAO-SENSE` volume, writes with `dd … oflag=direct`, waits for the volume to
+vanish and checks that `1209:0001 choc36 keyboard (right)` is back.  Steps 1–8
+below are the manual version of the same thing (and the fallback for an older or
+wedged image).
+
 1. Build the image: `./build.sh <left|right> ble` (or without `ble` for USB-only).
-2. Put the half in bootloader mode: **double-tap reset** (or, from a running app
-   with a debugger attached, `probe-rs write --chip nRF52840_xxAA b32 0x4000051C 0x57`
-   then `probe-rs reset`).
+2. Put the half in bootloader mode: `printf DFU > /dev/ttyACMx`
+   (`tools/flash.sh` does this), `stty -F /dev/ttyACMx 1200` for the
+   1200-baud touch, **double-tap reset**, or from a running app with a debugger
+   attached `probe-rs write --chip nRF52840_xxAA b32 0x4000051C 0x57` then
+   `probe-rs reset`.
 3. `lsblk -o NAME,LABEL | grep XIAO-SENSE` — the drive must appear.
 4. `udisksctl mount -b /dev/sda` and copy with `dd … oflag=direct`, **not `cp`**:
    a copy that was interrupted left a complete-looking file on the volume that
@@ -118,10 +331,11 @@ prove the firmware side.
    app-validity record stale, so the board then comes up in DFU until a UF2 is
    written.  That is expected, not a regression.
 
-Status of this checklist: steps 1–7 were exercised today with the USB image and
-the first BLE image.  **Still to do: run it once with the current image
-`881b614`** (BLE-first output + connect beacon) — the image is built but was
-never flashed, and the board was unplugged before that.
+Status of this checklist: exercised end-to-end with the current image on the
+left half (SWD `GPREGRET` entry → `XIAO-SENSE` → `dd` → automatic boot).  The
+post-DFU "stayed dark until a debugger reset" quirk is fixed in firmware
+(`clear_stale_power_events`); the board now re-enumerates as `1209:0001` on its
+own after the volume disappears.
 
 ## Tooling cheatsheet
 
@@ -130,16 +344,26 @@ never flashed, and the board was unplugged before that.
 | flash over SWD | `probe-rs download --chip nRF52840_xxAA --probe <probe> target/thumbv7em-none-eabihf/release/choc36-fw` then `probe-rs reset …` |
 | flash + RTT logs | `cd fw && DEFMT_LOG=debug cargo run --release --features ble --chip nRF52840_xxAA` |
 | read a register/RAM word | `probe-rs read --chip nRF52840_xxAA --probe <probe> b32 <addr> <words>` |
-| enter DFU from a running app | write `0x57` to `0x4000051C` (POWER.GPREGRET) then reset |
-| host BLE check | `python3 tools/ble_check.py choc36` |
+| enter DFU from a running app | `printf DFU > /dev/ttyACMx` (or `stty -F /dev/ttyACMx 1200`), or write `0x57` to `0x4000051C` (POWER.GPREGRET) then reset |
+| flash a half, no button press | `./tools/flash.sh <left\|right>` |
+| firmware log over USB | `defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw serial --path /dev/ttyACMx` |
+| pair from the host | `bluetoothctl pair FF:E4:05:08:8F:FF` (left) / `…:8F:FE` (right) |
+| host BLE check | `python3 tools/ble_check.py choc36` (needs the device to be advertising, i.e. not connected) |
 | host USB HID check | `sudo evtest /dev/input/by-id/usb-choc36_…-event-kbd` |
-| list probes | `probe-rs list` (the CMSIS-DAP probe is currently unplugged) |
+| list probes | `probe-rs list` (CMSIS-DAP `c251:f001` is attached to the left half's SWD pads) |
 
 ## Hardware state
 
-* Left half: firmware `3f82bcb` (first BLE image) — link unstable as described.
-* Right half: USB-only image, works over USB.
+* Left half: current image, **paired and encrypted** over BLE (`choc36 left`,
+  `Paired: yes`), bond in flash, HOGP input nodes present; on USB as well.
+* Right half: current image, **paired and encrypted** over BLE
+  (`choc36 right`, `Paired: yes`), bond in flash, HOGP input nodes present; also
+  on USB with the CDC log port.  Flashed with `tools/flash.sh right` (build +
+  `printf DFU` + `dd … oflag=direct` + verify, no button press).
+  Note: `dd`'s final `fsync` reports `EIO` when the bootloader reboots after
+  the last block — that is success, not a failed write.
 * No battery yet; each half needs USB power.  With the cable in the host, USB is
   configured but BLE takes precedence when connected (since `881b614`).
-* Switches: the halves have hot-swap sockets; key presses have not been
-  confirmed yet, so matrix polarity is still unverified.
+* Switches: **confirmed on hardware (2025-11-14, right half)** — keys register
+  and type over USB, so the COL2ROW diodes are populated the right way round and
+  the scan (drive a column high, rows pulled down) is correct.

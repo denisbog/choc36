@@ -64,6 +64,14 @@ Power: `J1` JST-PH → `SW1` slide switch → `J2` solder pads → two wires to 
 module's **B+ / B−** pads. The XIAO footprint does not bring the battery out to
 the headers, so a short wire is required.
 
+Deep-discharge protection is in the **firmware**, not on the PCB: the module
+carries its own battery divider (`BAT+ –1 M– P0.31 –510 k– GND`, gated by
+P0.14), and `firmware/fw/src/battery.rs` samples it, warns on the LED below
+3.6 V and puts the MCU into System OFF below 3.45 V — see §6 and
+`firmware/README.md` ("Battery monitoring and cutoff"). A 1S protection board
+is still the only thing that protects against a short circuit; the firmware
+only stops the slow death by over-discharge.
+
 ### Schematic blueprint
 
 The schematic is deliberately drawn as a **blueprint**: every symbol pin leaves
@@ -173,7 +181,7 @@ Order **2 PCBs** for the two halves.
 
 ---
 
-## 6. Firmware — Rust + embassy, Miryoku over USB
+## 6. Firmware — Rust + embassy, Miryoku over USB and BLE
 
 `firmware/` implements the keyboard: a `no_std`/embassy nRF52840 firmware that
 speaks **USB HID (keyboard + mouse)** and implements the
@@ -182,7 +190,8 @@ speaks **USB HID (keyboard + mouse)** and implements the
 Sym / Fun / Button, clipboard keys, mouse emulation).
 
 ```sh
-cd firmware && ./build.sh          # -> dist/choc36-{left,right}.uf2
+cd firmware && ./build.sh          # USB-only -> dist/choc36-{left,right}.uf2
+cd firmware && ./build.sh both ble # + BLE HID -> dist/choc36-{left,right}-ble.uf2
 ```
 
 Flash by copying the `.uf2` onto the module's bootloader drive (double-tap
@@ -192,8 +201,11 @@ layer maps and the deliberate single-half deviations from Miryoku are in
 `firmware/README.md`.
 
 Both halves run the same firmware (`--features right` for the right one) and
-each is an independent USB keyboard, so either half works on its own; the BLE
-split is not implemented yet.
+each is an independent USB + BLE HID keyboard, so either half works on its own.
+The `ble` image advertises as `choc36 left` / `choc36 right`; the link now
+stays up after discovery, but HID notifications are still being debugged on
+BlueZ (`firmware/TASKS.md`).  The **BLE split** between the halves (one half
+forwarding keys to the other) is not implemented yet.
 
 The matrix, for reference:
 
