@@ -45,15 +45,18 @@ volume_label() {
     ls /dev/disk/by-label/ 2>/dev/null | grep -E '^(XIAO-SENSE|NRF52BOOT)$' | head -n1 || true
 }
 
-# The half's CDC-ACM port: any ttyACM* on USB VID 1209 (pid.codes), PID 0001.
+# The half's CDC-ACM port: any ttyACM* on USB VID 1209 (pid.codes), PID 0001
+# whose product string names the half we want.  Both halves can be plugged in at
+# the same time, and asking the *wrong* one for the bootloader would reset it.
 find_port() {
+    want_half=$1
     for t in /dev/ttyACM*; do
         [ -e "$t" ] || continue
         props=$(udevadm info -q property -n "$t" 2>/dev/null || true)
         case "$props" in
             *ID_VENDOR_ID=1209*)
                 case "$props" in
-                    *ID_MODEL_ID=0001*) printf '%s\n' "$t"; return 0 ;;
+                    *ID_MODEL_ID=0001*_${want_half}_*) printf '%s\n' "$t"; return 0 ;;
                 esac
                 ;;
         esac
@@ -98,7 +101,7 @@ say "==> image: $image ($(stat -c%s "$image") bytes)"
 wait_for_volume 6 || true
 
 if [ -z "$(volume_label)" ]; then
-    if port=$(find_port); then
+    if port=$(find_port "$half"); then
         say "==> asking $port for the bootloader (DFU)"
         # The firmware resets itself on seeing this; the write may fail with
         # EIO because the device disappears while the port is still open.
@@ -166,7 +169,7 @@ while [ "$i" -lt 40 ]; do
         say "==> up again: $product"
         [ "$half" = right ] && case "$product" in *right*) ;; *) say "    warning: expected the right half" ;; esac
         [ "$half" = left ] && case "$product" in *left*) ;; *) say "    warning: expected the left half" ;; esac
-        port=$(find_port 2>/dev/null || true)
+        port=$(find_port "$half" 2>/dev/null || true)
         [ -n "$port" ] && say "    serial log: defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw serial --path $port"
         exit 0
     fi
