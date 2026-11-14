@@ -86,7 +86,14 @@ CLIPBOARD = {
 # the innermost top-row key enters the UF2/DFU bootloader (Miryoku puts its
 # bootloader key on a key that is only reachable with a layer held, for the same
 # "never hit it by accident" reason).
-OVERRIDES = {("BUTTON", 0, 4): "boot()"}
+OVERRIDES = {
+    ("BUTTON", 0, 4): "boot()",
+    # A numpad needs `-`.  Miryoku keeps it on the left hand's inner thumb, but
+    # a single half spends that thumb on the layer switch (`keymap::THUMB_LAYER`),
+    # so it would be unreachable.  Move it to the numpad's bottom-left filler
+    # slot (Miryoku puts GRAVE there; `~` is still on SYM, so nothing is lost).
+    ("NUM", 2, 0): "k(0x2D)",
+}
 
 # Same-hand "features" keys: unreachable on a single half (they only make sense
 # while the other half is present), and the layers they select are not

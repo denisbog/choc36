@@ -236,7 +236,7 @@ Z*   RA/X C    D    V                /*   RA/. ,    H    K
 NAV (middle thumb)         NUM (inner thumb)        SYM (outer thumb)
 UNDO SDEL C+INS S+INS REDO   [  7  8  9  ]            {  &  *  (  }
  →    ↑    ↓    ←    ·       ;  4  5  6  =            :  $  %  ^  +
-END  PGUP PGDN HOME INS      `  1  2  3  \            ~  !  @  #  |
+END  PGUP PGDN HOME INS      -  1  2  3  \            ~  !  @  #  |
 ```
 
 ```
@@ -304,8 +304,12 @@ leave a single half unable to reach navigation, numbers or symbols, so:
 3. **Only the thumb that holds a layer keeps selecting it.**  The other two
    show that layer's own Miryoku thumb key, so `Num` is a numpad with `0` and
    `.` on the thumbs, `Nav` gives `Del`/`Ret`, `Mouse` gives left/right click
-   and `Sym` gives `)`/`_`.  The layer thumbs come straight from the generated
-   tables (`core/src/keymap.rs` → `Engine::action_for`), so they match Miryoku's
+   and `Sym` gives `)`/`_`.  `-` is the one numpad key Miryoku only has on the
+   thumb that holds the layer, so the generated `Num` table carries it on the
+   bottom-left key instead (`tools/gen_tables.py` → `OVERRIDES`).
+
+   The layer thumbs come straight from the generated tables
+   (`core/src/keymap.rs` → `Engine::action_for`), so they match Miryoku's
    own `NUM`/`NAV`/`MOUSE` thumb rows; only the one action of the holding thumb
    is unavailable, because that thumb is the layer switch.
 4. **Same-hand "feature" keys** (`Extra`, `Tap`, the `to_*` layer keys, RGB and

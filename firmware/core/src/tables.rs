@@ -88,7 +88,7 @@ pub static NUM_LEFT: HandTable = HandTable {
     keys: [
         [k(0x2F), k(0x24), k(0x25), k(0x26), k(0x30)],
         [k(0x33), k(0x21), k(0x22), k(0x23), k(0x2E)],
-        [k(0x35), k(0x1E), k(0x1F), k(0x20), k(0x31)],
+        [k(0x2D), k(0x1E), k(0x1F), k(0x20), k(0x31)],
     ],
     thumbs: [k(0x37), k(0x27), k(0x2D)],
 };
@@ -96,7 +96,7 @@ pub static NUM_RIGHT: HandTable = HandTable {
     keys: [
         [boot(), none(), none(), none(), none()],
         [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
-        [none(), modk(MOD_RALT), none(), none(), none()],
+        [k(0x2D), modk(MOD_RALT), none(), none(), none()],
     ],
     thumbs: [none(), none(), none()],
 };

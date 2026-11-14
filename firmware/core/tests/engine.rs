@@ -216,6 +216,21 @@ fn num_layer_thumbs_are_a_numpad() {
     assert_eq!(e.layer(), Layer::Base);
 }
 
+/// A numpad needs `-`; Miryoku's copy sits on the thumb that holds the layer, so
+/// the generated table moves it to the bottom-left key (see `gen_tables.py`).
+#[test]
+fn num_layer_minus_is_on_a_key() {
+    const MINUS: u8 = 0x2D;
+
+    for side in [Side::Left, Side::Right] {
+        let mut e = new(side);
+        thumb(&mut e, 0, 2, true); // inner thumb holds Num
+        e.tick(TAPPING_TERM_MS);
+        assert_eq!(e.layer(), Layer::Num);
+        assert_eq!(tap(&mut e, 210, 2, 0)[0].keys[0], MINUS);
+    }
+}
+
 #[test]
 fn nav_layer_free_thumbs_are_delete_and_enter() {
     const DEL: u8 = 0x4C;
