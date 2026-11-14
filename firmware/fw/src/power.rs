@@ -1,12 +1,17 @@
-//! System OFF: the two ways this half goes to sleep, and what wakes it.
+//! Sleeping: the two stages, and what wakes the half from each.
 //!
-//! * **idle sleep** ([`sleep`]) — no key press for [`IDLE_TIMEOUT_MS`] (two
-//!   minutes).  The keyboard is battery powered and BLE first, so an untouched
-//!   half must not keep the radio, the 32 MHz crystal, the ADC and the 1 kHz
-//!   matrix scan running: System OFF is ~1.5 uA, three orders of magnitude
-//!   below what the idle loop costs.
-//! * **battery cutoff** ([`crate::battery::cutoff`]) — the cell reached
-//!   `CUTOFF_MV`.  Same parking mechanism, different reason.
+//! * **light sleep** ([`light_sleep`]) — no key press for
+//!   [`LIGHT_SLEEP_AFTER_MS`] (two minutes).  The 1 kHz matrix scan, the LED,
+//!   the BLE advertisement and the split-link retry stop; RAM, the layer stack,
+//!   USB and any live link stay.  A key press wakes the half through the GPIOTE
+//!   *port event* on the same matrix arming the deep sleep uses, and — this is
+//!   the point of the stage — the key press is **typed**, because there is no
+//!   reset.  Cost: the executor's timers (~3 uA with nothing linked), i.e. a
+//!   fraction of the scanning loop, but more than System OFF.
+//! * **deep sleep** ([`sleep`]) — ten more minutes ([`DEEP_SLEEP_AFTER_MS`])
+//!   without a key, or [`crate::battery::cutoff`] on a flat cell.  System OFF:
+//!   ~1.5 uA, all state lost, and any key press boots the firmware from the top
+//!   (the waking press is swallowed by the boot).
 //!
 //! ## Waking
 //!
@@ -25,12 +30,24 @@
 //!   ([`crate::ble::request_sleep`]), so the host sees an orderly disconnect
 //!   instead of a supervision timeout, and can reconnect once the half is back.
 
-use defmt::info;
-use embassy_nrf::pac;
-use embassy_time::{Duration, Timer};
+use core::sync::atomic::{AtomicBool, Ordering};
 
-/// No key press for this long and the half goes to sleep: two minutes.
-pub const IDLE_TIMEOUT_MS: u32 = 2 * 60 * 1000;
+use defmt::info;
+use embassy_futures::select::{select, Either};
+use embassy_nrf::pac;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer};
+// The `#[cortex_m_rt::interrupt]` macro resolves the handler name against this.
+use pac::interrupt;
+
+/// No key press for this long and the half enters the **light sleep**: two
+/// minutes.
+pub const LIGHT_SLEEP_AFTER_MS: u32 = 2 * 60 * 1000;
+
+/// How long a light sleep may last without a key before the half powers down
+/// for real: ten minutes, i.e. twelve minutes idle in total.
+pub const DEEP_SLEEP_AFTER_MS: u32 = 10 * 60 * 1000;
 
 /// Sleep while a USB host powers the half?
 ///
@@ -50,7 +67,7 @@ pub const SLEEP_ON_USB: bool = true;
 /// fresh power-up, a reflash or a wake, so the reason is parked in the one
 /// register that is retained (`GPREGRET2`; `GPREGRET` belongs to the UF2
 /// bootloader, which uses `0x57`).
-pub const WAKE_IDLE: u8 = 0xA5;
+pub const WAKE_DEEP_SLEEP: u8 = 0xA5;
 pub const WAKE_CUTOFF: u8 = 0xC7;
 
 /// Put the MCU into System OFF; any key press boots it again.  Never returns.
@@ -60,11 +77,179 @@ pub const WAKE_CUTOFF: u8 = 0xC7;
 /// [`crate::battery::cutoff`].
 pub async fn sleep() -> ! {
     // Let the log frame reach the host before the USB device goes away.
-    info!("idle: no key press for {} ms, sleeping (System OFF)", IDLE_TIMEOUT_MS);
+    info!("deep sleep: System OFF, the next key press boots the half again");
     Timer::after(Duration::from_millis(10)).await;
     detach_usb();
     arm_key_wakeup();
-    system_off(WAKE_IDLE);
+    system_off(WAKE_DEEP_SLEEP);
+}
+
+// ---------------------------------------------------------------------------
+// Light sleep
+// ---------------------------------------------------------------------------
+
+/// True while the matrix scan is parked in [`light_sleep`].
+static LIGHT_SLEEPING: AtomicBool = AtomicBool::new(false);
+
+/// Latched by the wake-up sources; a flag rather than a bare notification, so a
+/// key that goes down while the waiter is being set up is not missed.
+static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// True while the half is light-sleeping.
+// Used by the BLE build, where the link tasks park alongside the scan loop.
+#[allow(dead_code)]
+pub fn light_sleeping() -> bool {
+    LIGHT_SLEEPING.load(Ordering::Acquire)
+}
+
+/// Cut a light sleep short: a key on the *other* half is keyboard activity too.
+// Used by the BLE build, where the link tasks park alongside the scan loop.
+#[allow(dead_code)]
+pub fn wake_from_light_sleep() {
+    if light_sleeping() {
+        WAKE.signal(());
+    }
+}
+
+/// Park until the half wakes up — for the tasks that stop working while the
+/// matrix scan sleeps (BLE advertising, the split-link retry).  Polled at 200 ms
+/// on purpose: those tasks have nothing to do while parked, and the state only
+/// changes twice per sleep cycle.
+// Used by the BLE build, where the link tasks park alongside the scan loop.
+#[allow(dead_code)]
+pub async fn wait_until_awake() {
+    while light_sleeping() {
+        Timer::after(Duration::from_millis(200)).await;
+    }
+}
+
+/// Resolve when a light sleep starts: the other arm of the parks above.
+// Used by the BLE build, where the link tasks park alongside the scan loop.
+#[allow(dead_code)]
+pub async fn wait_until_asleep() {
+    while !light_sleeping() {
+        Timer::after(Duration::from_millis(200)).await;
+    }
+}
+
+/// Why [`light_sleep`] returned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LightExit {
+    /// A key press (own matrix, or the split peer's) ended the sleep: the half
+    /// is awake and that press is typed normally.
+    Key,
+    /// [`DEEP_SLEEP_AFTER_MS`] passed without a key: the caller should power
+    /// down.
+    Timeout,
+}
+
+/// First sleep stage: stop scanning and advertising, keep RAM and the links.
+///
+/// Returns when a key press arrives (the press is *not* lost: the caller resumes
+/// its scan loop and the key is debounced and reported like any other) or when
+/// the light sleep has lasted [`DEEP_SLEEP_AFTER_MS`].
+///
+/// The wake source is the passive matrix arming the deep sleep uses (columns
+/// pulled up with `SENSE=LOW`, rows driven low), but sensed through GPIOTE's
+/// PORT event instead of a reset.  MPSL owns `RADIO`/`TIMER0`/`RTC0` at priority
+/// 0, so the handler runs at the lowest priority.
+pub async fn light_sleep() -> LightExit {
+    info!(
+        "light sleep: no key press for {} ms, scan and advertising parked (deep sleep in {} s)",
+        LIGHT_SLEEP_AFTER_MS,
+        DEEP_SLEEP_AFTER_MS / 1000
+    );
+    LIGHT_SLEEPING.store(true, Ordering::Release);
+
+    arm_key_wakeup();
+    // A key that went down while the pins were being re-armed has already
+    // latched the port event: do not throw that away.
+    let pressed_early = pac::GPIOTE.events_port(0).read() != 0;
+    pac::GPIOTE.events_port(0).write_value(0);
+    WAKE.reset();
+    // Safety: only this firmware's own interrupt priority changes, and only ever
+    // lowered, so the higher-priority critical sections keep working.
+    unsafe {
+        cortex_m::peripheral::Peripherals::steal()
+            .NVIC
+            .set_priority(embassy_nrf::interrupt::GPIOTE, 0xE0);
+    }
+    pac::GPIOTE.intenset(0).write(|w| w.set_port(true));
+    cortex_m::peripheral::NVIC::unpend(embassy_nrf::interrupt::GPIOTE);
+    unsafe { cortex_m::peripheral::NVIC::unmask(embassy_nrf::interrupt::GPIOTE) };
+
+    // A key pressed between the last scan and the arming above cannot raise an
+    // edge any more: check the columns before waiting for one.
+    let exit = if pressed_early || any_column_low() {
+        LightExit::Key
+    } else {
+        match select(
+            WAKE.wait(),
+            Timer::after(Duration::from_millis(DEEP_SLEEP_AFTER_MS as u64)),
+        )
+        .await
+        {
+            Either::First(()) => LightExit::Key,
+            Either::Second(()) => LightExit::Timeout,
+        }
+    };
+
+    pac::GPIOTE.intenclr(0).write(|w| w.set_port(true));
+    cortex_m::peripheral::NVIC::unpend(embassy_nrf::interrupt::GPIOTE);
+    cortex_m::peripheral::NVIC::mask(embassy_nrf::interrupt::GPIOTE);
+    restore_matrix();
+    LIGHT_SLEEPING.store(false, Ordering::Release);
+
+    match exit {
+        LightExit::Key => info!("light sleep over: a key press woke the half (and is typed)"),
+        LightExit::Timeout => info!(
+            "light sleep over: {} s without a key, powering down",
+            DEEP_SLEEP_AFTER_MS / 1000
+        ),
+    }
+    exit
+}
+
+/// Any matrix column pulled low, i.e. a key is down (see [`arm_key_wakeup`]).
+fn any_column_low() -> bool {
+    let inp = pac::P0.in_().read();
+    COL_PINS_P0.iter().any(|pin| !inp.pin(*pin))
+}
+
+/// Hand the matrix pins back to `main`'s scan loop: columns driven low, rows
+/// pulled down, no sensing.  This is the `Output`/`Input` setup the scan loop was
+/// built with; it is done through the PAC because those objects are owned by the
+/// scan loop and were bypassed while sensing.
+fn restore_matrix() {
+    use pac::gpio::vals::{Dir, Drive, Input as InBuf, Pull, Sense};
+
+    for pin in COL_PINS_P0 {
+        pac::P0.outclr().write(|w| w.set_pin(pin, true));
+        pac::P0.pin_cnf(pin).write(|w| {
+            w.set_dir(Dir::Output);
+            w.set_input(InBuf::Disconnect);
+            w.set_pull(Pull::Disabled);
+            w.set_drive(Drive::S0s1);
+            w.set_sense(Sense::Disabled);
+        });
+    }
+    for pin in ROW_PINS_P1 {
+        pac::P1.pin_cnf(pin).write(|w| {
+            w.set_dir(Dir::Input);
+            w.set_input(InBuf::Connect);
+            w.set_pull(Pull::Pulldown);
+            w.set_drive(Drive::S0s1);
+            w.set_sense(Sense::Disabled);
+        });
+    }
+}
+
+/// Any key completes the light sleep: the columns' `SENSE=LOW` folds into the
+/// GPIOTE PORT event.
+#[cortex_m_rt::interrupt]
+unsafe fn GPIOTE() {
+    pac::GPIOTE.events_port(0).write_value(0);
+    WAKE.signal(());
 }
 
 /// Say why the last boot happened, if it was a wake from System OFF.
@@ -79,7 +264,9 @@ pub fn log_wake_reason() {
     // Clear it, so a later reset is not reported as a second wake.
     pac::POWER.gpregret2().write(|w| w.set_gpregret(0));
     match reason {
-        WAKE_IDLE => info!("woke from idle sleep (the key press boots, it does not type)"),
+        WAKE_DEEP_SLEEP => {
+            info!("woke from deep sleep (the key press booted the half, it did not type)")
+        }
         WAKE_CUTOFF => info!("woke from the battery cutoff: check the cell before trusting it"),
         other => info!("woke with an unknown GPREGRET2 value {:02x}", other),
     }

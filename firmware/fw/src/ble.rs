@@ -432,11 +432,28 @@ pub async fn run(
         // different roles.  Trying to keep a second peripheral slot alive while
         // serving the first tore the split down in practice, which killed the
         // cross-hand layers (numpad, arrows, home-row mods across hands).
-        let conn = match advertise(name, &mut peripheral, &server).await {
-            Ok(conn) => conn,
-            Err(_e) => {
+        // A light-sleeping half advertises nothing: the radio is the largest
+        // load left once the matrix scan is parked, and a host that wants to
+        // type wakes the half with a key press first (`crate::power`).
+        if crate::power::light_sleeping() {
+            crate::power::wait_until_awake().await;
+        }
+        use embassy_futures::select::Either;
+        let conn = match embassy_futures::select::select(
+            advertise(name, &mut peripheral, &server),
+            crate::power::wait_until_asleep(),
+        )
+        .await
+        {
+            Either::First(Ok(conn)) => conn,
+            Either::First(Err(_e)) => {
                 warn!("BLE: advertising failed");
                 Timer::after_millis(500).await;
+                continue;
+            }
+            // Dropping the advertiser stops advertising.
+            Either::Second(()) => {
+                info!("BLE: light sleep, advertising paused");
                 continue;
             }
         };
@@ -767,6 +784,11 @@ async fn split_central_task(
 ) {
     let mut reported_down = false;
     loop {
+        // No point scanning for the peer half while light-sleeping: an 8 s
+        // filtered scan every 3 s would be the largest current draw left.
+        if crate::power::light_sleeping() {
+            crate::power::wait_until_awake().await;
+        }
         let accept_list = [peer];
         let config = ConnectConfig {
             scan_config: ScanConfig {
@@ -864,6 +886,11 @@ async fn split_client(
             if data.len() >= 3 {
                 let state = u32::from(data[0]) | (u32::from(data[1]) << 8) | (u32::from(data[2]) << 16);
                 PEER_KEYS.store(state, Ordering::Release);
+                // A key on the other half is keyboard activity too: this half
+                // does the typing, so it must not stay light-asleep.
+                if state != 0 {
+                    crate::power::wake_from_light_sleep();
+                }
             }
         }
     };

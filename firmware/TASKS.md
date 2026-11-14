@@ -24,7 +24,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
 | BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; falls back to solo when the peer is absent |
-| idle sleep (2 min without a key -> System OFF, any key wakes) | **works on hardware** | `fw/src/power.rs` + the sleep block in `main.rs`; log on both halves shows `no key press for 120000 ms: going to sleep` / `BLE: closing the link for sleep` / `idle: … sleeping (System OFF)`, the half then leaves USB, and a key press boots it back (verified 2025-11-14) |
+| two-stage idle sleep | **light stage works on hardware; deep stage is the verified System OFF path behind a 10 min timer** | `fw/src/power.rs` + the sleep block in `main.rs`.  2 min idle -> *light sleep*: matrix scan, LED, BLE advertisement and split-link retry park, RAM/links/USB stay, GPIOTE **PORT event** on the matrix `SENSE` lines wakes it and **the key is typed** (`light sleep over: a key press woke the half (and is typed)`, seen on hardware 2025-11-14).  10 min more -> *deep sleep*: System OFF ~1.5 uA, wake = boot (log verified earlier: `BLE: closing the link for sleep` / `idle … sleeping (System OFF)` / `woke from deep sleep …` from `GPREGRET2`) |
 | latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
 Current board state: **both halves run the current image and are paired.**
@@ -285,16 +285,11 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
    `battery <n> mV`; if it says `unreadable`, switch `battery::SOURCE` to
    `ExternalDivider` and wire 1 M/2 M from BAT+ to D5 (P0.05).  Also worth
    adding later: a BLE Battery Service (0x180F) fed from the same reading.
-   **Idle sleep is implemented** (`fw/src/power.rs`, see `README.md` § "Idle
-   sleep"): two minutes without a key change on either half parks the MCU in
-   System OFF, links and USB are closed cleanly first, any key press boots it
-   again.  **Works on both halves** (flashed and observed 2025-11-14): the log
-   shows the clean link teardown, the half leaves USB, and a key press boots it
-   back; the same arming is what the battery cutoff would use, so that wake path
-   is exercised too.  Still worth judging in daily use: the boot on wake
-   (~0.3–1 s) and the swallowed first key press.  A "light sleep" that only
-   stops the radio and the scan (RAM kept, `peripheral_latency`) would avoid both
-   if System OFF turns out to be too slow in practice.
+   **Two-stage idle sleep** (`fw/src/power.rs`, see `README.md` § "Idle
+   sleep"): two minutes without a key change on either half -> light sleep
+   (scan/LED/advertisement/split retry parked, GPIOTE-port-event wake, the key
+   is typed); ten more minutes -> System OFF, links and USB closed cleanly
+   first, any key press boots it again.
 5. **Wireless-first sanity**: reports go BLE first, USB fallback.  If a host is
    connected while the cable is in, the cable no longer types — intended, but
    worth an explicit toggle key eventually (see 4).
@@ -369,11 +364,13 @@ own after the volume disappears.
 Found while adding the idle sleep; none of them is a bug, they are the next
 cheapest wins.
 
-1. **Wake cost.** A wake is a full boot (~0.3–1 s) and the waking key press is
-   swallowed.  A "light sleep" — radio and matrix scan off, RAM and the layer
-   stack kept, woken by a GPIO `SENSE` interrupt instead of a reset — would
-   remove both, at ~3 µA (RTC + regulators) instead of System OFF's ~1.5 µA.
-   That is the only way to get out of the boot-on-wake behaviour.
+1. ~~**Wake cost.**~~ **Done**: the first stage is a light sleep
+   (`power::light_sleep`) that keeps RAM and the links and is woken by the
+   GPIOTE port event, so a key press resumes the scan and is typed.  Only the
+   *deep* stage (10 min later) still costs a boot; that is inherent to System
+   OFF.  Worth measuring next: what the light stage really costs with and
+   without a BLE link (expected ~3 µA unlinked, a few hundred µA while a link
+   keeps its 15–30 ms connection events).
 2. **`peripheral_latency`** is still 0 (`RequestedConnParams.max_latency`).  Now
    that the idle case is covered by sleeping, latency 4–8 would cut the radio
    wake-ups between keystrokes.  The catch: notifications must still leave

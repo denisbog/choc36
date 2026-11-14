@@ -509,13 +509,19 @@ async fn main(_spawner: Spawner) {
                 enter_bootloader();
             }
 
-            // ---- idle sleep: no key press for two minutes -> System OFF
+            // ---- two-stage idle sleep (`power.rs`)
             //
-            // Two conditions besides the timeout.  Nothing may be held down:
-            // the wake-up arms the level-triggered GPIO `DETECT` signal, and
-            // arming that with a key already down would boot the half straight
-            // back into sleep.  And `power::SLEEP_ON_USB` can keep a half that
-            // the cable keeps alive awake.
+            // 1. two minutes without a key: **light sleep** -- the matrix scan,
+            //    the LED, the BLE advertisement and the split-link retry park,
+            //    but RAM, the layers, USB and any live link stay, so a key press
+            //    resumes the scan within milliseconds and *is typed* (no boot,
+            //    nothing swallowed);
+            // 2. ten more minutes without a key: **deep sleep** -- System OFF.
+            //
+            // Neither happens with a key down: both stages arm the level
+            // triggered GPIO `DETECT` signal, so a key already held would wake
+            // the half again immediately.  `power::SLEEP_ON_USB` can keep a half
+            // that the cable keeps alive awake.
             #[cfg(feature = "ble")]
             let peer_down = ble::PEER_KEYS.load(Ordering::Relaxed) != 0;
             #[cfg(not(feature = "ble"))]
@@ -527,8 +533,24 @@ async fn main(_spawner: Spawner) {
                     .chain(stable.iter().flatten())
                     .any(|pressed| *pressed);
             let idle_ms = now_ms.wrapping_sub(last_key_ms);
-            if idle_ms >= power::IDLE_TIMEOUT_MS && !any_down && (power::SLEEP_ON_USB || !usb) {
-                info!("no key press for {} ms: going to sleep", idle_ms);
+            if idle_ms >= power::LIGHT_SLEEP_AFTER_MS && !any_down && (power::SLEEP_ON_USB || !usb)
+            {
+                // Dark while asleep (common anode: high = off).  The LED block
+                // above recomputes it as soon as the half is back.
+                led.set_high();
+                if power::light_sleep().await == power::LightExit::Key {
+                    // Awake again, with everything as it was: the pressed key is
+                    // scanned and debounced by the next pass, and any key the
+                    // peer half sent meanwhile is applied by the split block.
+                    last_key_ms = start.elapsed().as_millis() as u32;
+                    continue;
+                }
+
+                // Ten minutes of light sleep without a key: power down for real.
+                // `now_ms` is stale by those ten minutes, and every use below is
+                // about "just now".
+                let now_ms = start.elapsed().as_millis() as u32;
+                info!("no key press for {} ms: deep sleep", now_ms.wrapping_sub(last_key_ms));
                 // Release everything first: the host must not be left with a
                 // stuck key or a layer latched behind it.  A split peer's keys
                 // are released too -- that half falls back to solo when this
