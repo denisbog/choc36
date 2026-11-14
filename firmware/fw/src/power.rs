@@ -44,6 +44,15 @@ pub const IDLE_TIMEOUT_MS: u32 = 2 * 60 * 1000;
 /// resets after two idle minutes would break the CDC session.
 pub const SLEEP_ON_USB: bool = true;
 
+/// Why the MCU was parked, kept in `GPREGRET2` across the System OFF.
+///
+/// RAM does not survive System OFF and the next boot cannot know whether it is a
+/// fresh power-up, a reflash or a wake, so the reason is parked in the one
+/// register that is retained (`GPREGRET2`; `GPREGRET` belongs to the UF2
+/// bootloader, which uses `0x57`).
+pub const WAKE_IDLE: u8 = 0xA5;
+pub const WAKE_CUTOFF: u8 = 0xC7;
+
 /// Put the MCU into System OFF; any key press boots it again.  Never returns.
 ///
 /// Callers make sure nothing is held down and that the host has been told about
@@ -55,7 +64,25 @@ pub async fn sleep() -> ! {
     Timer::after(Duration::from_millis(10)).await;
     detach_usb();
     arm_key_wakeup();
-    system_off();
+    system_off(WAKE_IDLE);
+}
+
+/// Say why the last boot happened, if it was a wake from System OFF.
+///
+/// Call once, early in `main`, while the boot log can still reach the host: a
+/// half that was asleep and came back looks exactly like a fresh one otherwise.
+pub fn log_wake_reason() {
+    let reason = pac::POWER.gpregret2().read().gpregret();
+    if reason == 0 {
+        return; // power-up or reflash: nothing to report
+    }
+    // Clear it, so a later reset is not reported as a second wake.
+    pac::POWER.gpregret2().write(|w| w.set_gpregret(0));
+    match reason {
+        WAKE_IDLE => info!("woke from idle sleep (the key press boots, it does not type)"),
+        WAKE_CUTOFF => info!("woke from the battery cutoff: check the cell before trusting it"),
+        other => info!("woke with an unknown GPREGRET2 value {:02x}", other),
+    }
 }
 
 /// Drop the D+ pull-up and disable USBD, so the host sees a detach instead of a
@@ -65,8 +92,10 @@ pub fn detach_usb() {
     pac::USBD.enable().write(|w| w.set_enable(false));
 }
 
-/// Enter System OFF.  Never returns (`wfi` only runs if the write was ignored).
-pub fn system_off() -> ! {
+/// Enter System OFF, remembering `reason` in `GPREGRET2` for the next boot.
+/// Never returns (`wfi` only runs if the write was ignored).
+pub fn system_off(reason: u8) -> ! {
+    pac::POWER.gpregret2().write(|w| w.set_gpregret(reason));
     embassy_nrf::power::set_system_off();
     loop {
         cortex_m::asm::wfi();

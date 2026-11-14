@@ -260,11 +260,20 @@ Before the core stops, in this order:
    link (and the split link) down cleanly: `LE.Disconnect` instead of a
    supervision timeout, `log: BLE: closing the link for sleep` /
    `BLE: disconnected` / `BLE: sleeping, advertising stopped`;
-4. `power::detach_usb()` drops the D+ pull-up (orderly detach for a wired host),
-   `power::arm_key_wakeup()` arms the matrix, and the MCU enters System OFF.
+4. the matrix is scanned once more: a key pressed during the 120 ms above would
+   be swallowed by the boot *and* wake the half immediately again (the armed
+   `DETECT` is level triggered), so the half stays up instead
+   (`a key went down while going to sleep, staying awake`);
+5. `power::detach_usb()` drops the D+ pull-up (orderly detach for a wired host),
+   `power::arm_key_wakeup()` arms the matrix, `GPREGRET2` is stamped with the
+   reason, and the MCU enters System OFF.
 
 The log line is `no key press for 120002 ms: going to sleep` followed by
-`idle: no key press for 120000 ms, sleeping (System OFF)`.
+`idle: no key press for 120000 ms, sleeping (System OFF)`.  The next boot says
+why it is running — `woke from idle sleep (the key press boots, it does not
+type)` or `woke from the battery cutoff: check the cell before trusting it`,
+from `GPREGRET2` (RAM does not survive System OFF; `GPREGRET` is the UF2
+bootloader's `0x57`).  Without that line it was a power-up or a reflash.
 
 Waking is a **reset**, not a resume: the half boots from scratch, restores its
 bond from flash, re-enumerates USB and advertises again (a second or so).  Two

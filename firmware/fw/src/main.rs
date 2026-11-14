@@ -205,6 +205,9 @@ async fn main(_spawner: Spawner) {
 
     let side_name = if SIDE == Side::Right { "right" } else { "left" };
     info!("choc36 firmware, side={}", side_name);
+    // "Did it sleep and get woken, or was this a power-up/reflash?" -- the answer
+    // is parked in GPREGRET2, the only state that survives System OFF.
+    power::log_wake_reason();
 
     // ---- USB
     // The hardware VBUS detector needs the POWER_CLOCK interrupt and can leave
@@ -517,7 +520,12 @@ async fn main(_spawner: Spawner) {
             let peer_down = ble::PEER_KEYS.load(Ordering::Relaxed) != 0;
             #[cfg(not(feature = "ble"))]
             let peer_down = false;
-            let any_down = peer_down || stable.iter().flatten().any(|pressed| *pressed);
+            let any_down = peer_down
+                || raw
+                    .iter()
+                    .flatten()
+                    .chain(stable.iter().flatten())
+                    .any(|pressed| *pressed);
             let idle_ms = now_ms.wrapping_sub(last_key_ms);
             if idle_ms >= power::IDLE_TIMEOUT_MS && !any_down && (power::SLEEP_ON_USB || !usb) {
                 info!("no key press for {} ms: going to sleep", idle_ms);
@@ -546,6 +554,17 @@ async fn main(_spawner: Spawner) {
                 // Bluetooth links cleanly (a supervised link that just stops
                 // answering looks like a crash to the host).
                 Timer::after(Duration::from_millis(120)).await;
+                // The matrix is not scanned while that delay runs, so a key
+                // pressed in the meantime is invisible so far -- and it would be
+                // swallowed twice over: by the boot, and then by an immediate
+                // wake (the armed DETECT is level triggered).  Look once more and
+                // stay up if anything is down; the next scan debounces it.
+                scan(&mut cols, &rows, &mut raw);
+                if raw.iter().flatten().any(|pressed| *pressed) {
+                    info!("a key went down while going to sleep, staying awake");
+                    last_key_ms = now_ms;
+                    continue;
+                }
                 #[cfg(feature = "ble")]
                 if ble_up {
                     ble::request_sleep();

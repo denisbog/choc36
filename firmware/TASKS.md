@@ -364,6 +364,44 @@ own after the volume disappears.
 | host USB HID check | `sudo evtest /dev/input/by-id/usb-choc36_…-event-kbd` |
 | list probes | `probe-rs list` (CMSIS-DAP `c251:f001` is attached to the left half's SWD pads) |
 
+## Improvements worth doing next
+
+Found while adding the idle sleep; none of them is a bug, they are the next
+cheapest wins.
+
+1. **Wake cost.** A wake is a full boot (~0.3–1 s) and the waking key press is
+   swallowed.  A "light sleep" — radio and matrix scan off, RAM and the layer
+   stack kept, woken by a GPIO `SENSE` interrupt instead of a reset — would
+   remove both, at ~3 µA (RTC + regulators) instead of System OFF's ~1.5 µA.
+   That is the only way to get out of the boot-on-wake behaviour.
+2. **`peripheral_latency`** is still 0 (`RequestedConnParams.max_latency`).  Now
+   that the idle case is covered by sleeping, latency 4–8 would cut the radio
+   wake-ups between keystrokes.  The catch: notifications must still leave
+   immediately, so it would have to be requested when no key is down and
+   withdrawn on the first press — a per-keystroke L2CAP parameter update, which
+   is probably worse than it saves.  Measure before bothering.
+3. **HOGP suspend** (`0x2a4c` control point, value 0) is accepted and ignored
+   (`ble.rs`, `hid_control_point`).  A host that suspends its HID interface is
+   idle by definition: parking the half then, instead of after two minutes,
+   would make "sleep when the host sleeps" work.  Risk: hosts that write suspend
+   while still expecting input.
+4. **10 ms polling** in `ble::wait_for_sleep` and `split_serve` keeps the
+   executor awake at 100 Hz whenever a link is up (the radio only needs 15–30 ms
+   connection events).  A `Watch`/`Signal` fed from `LOCAL_KEYS` would make both
+   event driven, saving those wake-ups on battery.
+5. **Split-link retry** is an 8 s filtered scan every 3 s while the peer is
+   absent — by far the largest current draw in that state (mA, not µA).  A
+   backoff to ~30 s would fix it but delays re-linking after the peer half wakes
+   from its own sleep, so it was left alone; revisit once a battery is fitted and
+   the real numbers are known.
+6. **Battery divider in System OFF**: `READ_BAT_ENABLE` (P0.14) stays low, so the
+   module's 1 M/510 k divider keeps drawing ~2.3 µA while the MCU sleeps — sleep
+   current is ~3.8 µA rather than ~1.5 µA.  Seeed advises *against* driving the
+   pin high (with the divider open, P0.31 would sit at ~3.6 V), so this stays.
+7. **Battery Service** (`0x180F`) fed from `battery::millivolts`, and deleting a
+   bond from flash on `GattConnectionEvent::BondLost` — both already listed under
+   "Next implementation steps".
+
 ## Hardware state
 
 * Left half: current image, **paired and encrypted** over BLE (`choc36 left`,

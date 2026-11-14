@@ -335,6 +335,6 @@ pub fn cutoff() -> ! {
     // Let the host see a disconnect instead of a device that never answers.
     crate::power::detach_usb();
     crate::power::arm_key_wakeup();
-    crate::power::system_off();
+    crate::power::system_off(crate::power::WAKE_CUTOFF);
 }
 
