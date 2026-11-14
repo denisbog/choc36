@@ -7,3 +7,8 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 debug = 2
+
+# trouble-host 0.8.0 with one extra public API: a settable security-manager RNG
+# seed (see vendor/trouble-host/PATCHES.md).  Drop this patch when upstream has it.
+[patch.crates-io]
+trouble-host = { path = "vendor/trouble-host" }
