@@ -403,7 +403,7 @@ pub async fn run(
                 } else {
                     warn!("BLE: connection parameter task busy");
                 }
-                let gatt = gatt_events(&server, &conn, &mut map_storage, &mut data_buffer);
+                let gatt = gatt_events(&server, &conn, stack, &mut map_storage, &mut data_buffer);
                 let hid = notify_reports(&server, &conn, reports);
                 // A peer connection streams our matrix instead of typing.
                 let split = split_serve(&server, &conn);
@@ -508,6 +508,7 @@ async fn advertise<'values, 'server, C: Controller>(
 async fn gatt_events(
     _server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     map_storage: &mut BondStorage<'_>,
     data_buffer: &mut [u8],
 ) {
@@ -534,6 +535,15 @@ async fn gatt_events(
                 warn!("BLE: pairing failed: {}", defmt::Debug2Format(&err));
             }
             GattConnectionEvent::Encrypted { .. } => info!("BLE: link encrypted"),
+            // The serving half asks for a HID-friendly connection interval; the
+            // central has to answer, or the request is dropped (and the link then
+            // dies with a supervision timeout).
+            GattConnectionEvent::RequestConnectionParams(request) => {
+                info!("BLE: connection parameter request, accepting");
+                if request.accept(Some(&CONN_PARAMS), stack).await.is_err() {
+                    warn!("BLE: could not answer the connection parameter request");
+                }
+            }
             GattConnectionEvent::BondLost => {
                 warn!("BLE: the central dropped its bond, it has to pair again")
             }
@@ -770,7 +780,7 @@ async fn split_client(
             }
         };
         SPLIT_UP.store(true, Ordering::Release);
-        info!("BLE: split link encrypted and subscribed");
+        info!("BLE: split link up and subscribed");
         loop {
             let notification = listener.next().await;
             let data = notification.as_ref();

@@ -172,11 +172,27 @@ pub async fn run<'d, D: Driver<'d>>(tx: Sender<'d, D>) {
             let mut lost = false;
             while off < len {
                 let end = (off + packet).min(len);
-                if tx.write_packet(&frame.buf[off..end]).await.is_err() {
-                    lost = true; // host went away / endpoint disabled
-                    break;
+                // A host that opened the port but stopped reading would block
+                // here forever, and then no further logs would ever appear.
+                // Give up on the frame instead: the next one is dropped by the
+                // queue if the port is really gone.
+                match embassy_time::with_timeout(
+                    embassy_time::Duration::from_millis(250),
+                    tx.write_packet(&frame.buf[off..end]),
+                )
+                .await
+                {
+                    Ok(Ok(())) => off = end,
+                    Ok(Err(_)) => {
+                        lost = true; // endpoint disabled
+                        break;
+                    }
+                    Err(_) => {
+                        // Timed out: drop the rest of this frame.
+                        defmt::debug!("log: host is not draining the serial port");
+                        break;
+                    }
                 }
-                off = end;
             }
             if lost {
                 break; // wait for the host to come back

@@ -216,19 +216,30 @@ fn num_layer_thumbs_are_a_numpad() {
     assert_eq!(e.layer(), Layer::Base);
 }
 
-/// A numpad needs `-`; Miryoku's copy sits on the thumb that holds the layer, so
-/// the generated table moves it to the bottom-left key (see `gen_tables.py`).
+/// With both halves linked the numpad is exactly Miryoku's: the right hand holds
+/// `Num` and the left hand types the digits, with `.`, `0` and `-` on the left
+/// thumbs (none of them is spent on the layer switch).
 #[test]
-fn num_layer_minus_is_on_a_key() {
+fn split_numpad_uses_the_left_thumbs() {
+    const DOT: u8 = 0x37;
+    const N0: u8 = 0x27;
     const MINUS: u8 = 0x2D;
 
-    for side in [Side::Left, Side::Right] {
-        let mut e = new(side);
-        thumb(&mut e, 0, 2, true); // inner thumb holds Num
-        e.tick(TAPPING_TERM_MS);
-        assert_eq!(e.layer(), Layer::Num);
-        assert_eq!(tap(&mut e, 210, 2, 0)[0].keys[0], MINUS);
-    }
+    let mut e = new_split();
+    // right hand, middle thumb holds Num (Miryoku: U_LT(U_NUM, BSPC))
+    e.key(0, Side::Right, 3, THUMB_COLS[1], true);
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Num);
+
+    // left hand: digits on the matrix, `.`, `0`, `-` on the three thumbs
+    assert_eq!(tap(&mut e, 210, 0, 1)[0].keys[0], N7);
+    assert_eq!(tap(&mut e, 220, 3, THUMB_COLS[0])[0].keys[0], DOT);
+    assert_eq!(tap(&mut e, 230, 3, THUMB_COLS[1])[0].keys[0], N0);
+    assert_eq!(tap(&mut e, 240, 3, THUMB_COLS[2])[0].keys[0], MINUS);
+
+    // ... and the right hand's own keys are the NUM layer's (no digits there)
+    e.key(300, Side::Right, 3, THUMB_COLS[1], false);
+    assert_eq!(e.layer(), Layer::Base);
 }
 
 #[test]
