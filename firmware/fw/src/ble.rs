@@ -383,22 +383,17 @@ pub async fn run(
     loop {
         match advertise(name, &mut peripheral, &server).await {
             Ok(conn) => {
-                // The other half connects as a central too; tell it apart by its
-                // fixed address, because it gets no HID output.
-                let is_peer = conn.raw().peer_address() == peer_address;
-                if is_peer {
-                    info!("BLE: split peer connected");
-                } else {
-                    info!("BLE: connected");
-                }
-                // Accept bonding, so the central's key can be kept (RAM only for
-                // now) and the link can be encrypted.
+                // A central is either the HID host or the other half.  We do not
+                // guess from the address: whoever subscribes to the split
+                // characteristic is the peer, and that muting is what suppresses
+                // our own HID output for it (see `split_serve`).
+                info!("BLE: central connected");
+                // Accept bonding, so the central's key can be kept and the link
+                // can be encrypted.
                 if conn.raw().set_bondable(true).is_err() {
                     warn!("BLE: could not set bondable");
                 }
-                if !is_peer {
-                    CONNECTED.store(true, Ordering::Release);
-                }
+                CONNECTED.store(true, Ordering::Release);
                 // Ask for a HID-friendly interval in the background: the
                 // request waits for the central's L2CAP answer, and blocking
                 // here would stop us servicing GATT while the host discovers
@@ -411,7 +406,7 @@ pub async fn run(
                 let gatt = gatt_events(&server, &conn, &mut map_storage, &mut data_buffer);
                 let hid = notify_reports(&server, &conn, reports);
                 // A peer connection streams our matrix instead of typing.
-                let split = split_serve(&server, &conn, is_peer);
+                let split = split_serve(&server, &conn);
                 match embassy_futures::select::select(
                     embassy_futures::select::select(gatt, hid),
                     split,
@@ -642,19 +637,10 @@ fn encode_keys(state: u32) -> [u8; 3] {
 
 /// Serve the split characteristic: notify the peer our matrix whenever it changes.
 ///
-/// Runs for every connection but does nothing unless the peer (identified by its
-/// fixed address) is the one connected.  While it is subscribed this half is
-/// muted, so the typing half produces the reports.
-async fn split_serve(
-    server: &Server<'_>,
-    conn: &GattConnection<'_, '_, DefaultPacketPool>,
-    is_peer: bool,
-) {
-    if !is_peer {
-        core::future::pending::<()>().await;
-        return;
-    }
-
+/// Runs for every connection: whoever subscribes to `ff11` is the other half.
+/// While it is subscribed this half is muted, so the typing half produces the
+/// reports.
+async fn split_serve(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>) {
     let mut last = u32::MAX;
     let mut muted = false;
     loop {
