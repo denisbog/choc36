@@ -156,19 +156,22 @@ sync || true
 say "==> waiting for the bootloader to accept the image (~50 s for a 300 kB UF2)"
 wait_for_volume_gone "$label" || die "the volume is still there; the bootloader did not take the image"
 
-say "==> waiting for the application to come back"
+say "==> waiting for the $half half to come back"
 i=0
-while [ "$i" -lt 40 ]; do
+while [ "$i" -lt 60 ]; do
+    # Match the product string, not just "some choc36": with both halves plugged
+    # in, the other one is always there and would make a failed flash look fine.
     product=""
     for d in /sys/bus/usb/devices/*/; do
         [ "$(cat "$d/idVendor" 2>/dev/null)" = 1209 ] || continue
         [ "$(cat "$d/idProduct" 2>/dev/null)" = 0001 ] || continue
-        product=$(cat "$d/product" 2>/dev/null || true)
+        candidate=$(cat "$d/product" 2>/dev/null || true)
+        case "$candidate" in
+            *"$half"*) product=$candidate; break ;;
+        esac
     done
     if [ -n "$product" ]; then
         say "==> up again: $product"
-        [ "$half" = right ] && case "$product" in *right*) ;; *) say "    warning: expected the right half" ;; esac
-        [ "$half" = left ] && case "$product" in *left*) ;; *) say "    warning: expected the left half" ;; esac
         port=$(find_port "$half" 2>/dev/null || true)
         [ -n "$port" ] && say "    serial log: defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw serial --path $port"
         exit 0
