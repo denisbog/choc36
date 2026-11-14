@@ -44,8 +44,8 @@ pub static NAV_LEFT: HandTable = HandTable {
 pub static NAV_RIGHT: HandTable = HandTable {
     keys: [
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
-        [k(0x4F), k(0x52), k(0x51), k(0x50), none()],
-        [k(0x4D), k(0x4B), k(0x4E), k(0x4A), k(0x49)],
+        [none(), k(0x4F), k(0x52), k(0x51), k(0x50)],
+        [k(0x49), k(0x4D), k(0x4B), k(0x4E), k(0x4A)],
     ],
     thumbs: [k(0x4C), k(0x2A), k(0x28)],
 };
@@ -61,8 +61,8 @@ pub static MOUSE_LEFT: HandTable = HandTable {
 pub static MOUSE_RIGHT: HandTable = HandTable {
     keys: [
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
-        [mse(MouseAction::MoveRight), mse(MouseAction::MoveUp), mse(MouseAction::MoveDown), mse(MouseAction::MoveLeft), none()],
-        [mse(MouseAction::WheelRight), mse(MouseAction::WheelUp), mse(MouseAction::WheelDown), mse(MouseAction::WheelLeft), none()],
+        [none(), mse(MouseAction::MoveRight), mse(MouseAction::MoveUp), mse(MouseAction::MoveDown), mse(MouseAction::MoveLeft)],
+        [none(), mse(MouseAction::WheelRight), mse(MouseAction::WheelUp), mse(MouseAction::WheelDown), mse(MouseAction::WheelLeft)],
     ],
     thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), mse(MouseAction::Btn(2))],
 };
@@ -78,7 +78,7 @@ pub static MEDIA_LEFT: HandTable = HandTable {
 pub static MEDIA_RIGHT: HandTable = HandTable {
     keys: [
         [none(), none(), none(), none(), none()],
-        [k(0xB5), k(0x80), k(0x81), k(0xB6), none()],
+        [none(), k(0xB5), k(0x80), k(0x81), k(0xB6)],
         [none(), none(), none(), none(), none()],
     ],
     thumbs: [k(0x7F), k(0xCD), k(0xB7)],

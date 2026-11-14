@@ -15,6 +15,7 @@ const Q: u8 = 0x14;
 const S: u8 = 0x16;
 const N7: u8 = 0x24;
 const LEFT: u8 = 0x50;
+const DOWN: u8 = 0x51;
 const RIGHT: u8 = 0x4F;
 const UP: u8 = 0x52;
 const ESC: u8 = 0x29;
@@ -132,9 +133,13 @@ fn thumb_hold_selects_nav_and_layer_keys_follow() {
     thumb(&mut e, 0, 1, true); // middle thumb = Nav
     e.tick(TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Nav);
-    // Nav view is the right-hand table: home row col 0 is Right, col 1 Up.
-    assert_eq!(tap(&mut e, 210, 1, 0)[0].keys[0], RIGHT);
-    assert_eq!(tap(&mut e, 220, 1, 1)[0].keys[0], UP);
+    // Nav view is the right-hand table with `MIRYOKU_NAV=VI`: the cluster sits
+    // one key towards the inner index, so the home row reads
+    // (pinky -> inner) none, Right, Up, Down, Left.
+    assert_eq!(tap(&mut e, 210, 1, 1)[0].keys[0], RIGHT);
+    assert_eq!(tap(&mut e, 220, 1, 2)[0].keys[0], UP);
+    assert_eq!(tap(&mut e, 230, 1, 3)[0].keys[0], DOWN);
+    assert_eq!(tap(&mut e, 240, 1, 4)[0].keys[0], LEFT);
     thumb(&mut e, 300, 1, false);
     assert_eq!(e.layer(), Layer::Base);
     assert_eq!(tap(&mut e, 320, 1, 0)[0].keys[0], A);
@@ -186,8 +191,8 @@ fn button_layer_reaches_the_other_three_layers() {
     thumb(&mut e, 220, 1, true);
     e.tick(220 + TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Media);
-    // Media view: home row = prev / vol- / vol+ / next.
-    assert_eq!(tap(&mut e, 430, 1, 1)[0].keys[0], 0x80); // volume up
+    // Media view (MIRYOKU_NAV=VI): home row = next / vol+ / vol- / prev.
+    assert_eq!(tap(&mut e, 430, 1, 2)[0].keys[0], 0x80); // volume up
     thumb(&mut e, 460, 1, false);
     assert_eq!(e.layer(), Layer::Button);
     press(&mut e, 500, 2, 0, false);
@@ -214,6 +219,48 @@ fn num_layer_thumbs_are_a_numpad() {
     // The holding thumb still selects the layer, so the numpad stays up.
     thumb(&mut e, 300, 2, false);
     assert_eq!(e.layer(), Layer::Base);
+}
+
+/// `MIRYOKU_NAV=VI` (Miryoku's vim order, shifted one key towards the inner
+/// index): home row Left Down Up Right, bottom row Home PgDn PgUp End Ins.
+#[test]
+fn nav_layer_is_miryoku_vi_variant() {
+    const INS: u8 = 0x49;
+    const HOME: u8 = 0x4A;
+    const PGUP: u8 = 0x4B;
+    const PGDN: u8 = 0x4E;
+    const END: u8 = 0x4D;
+
+    let mut e = new_split();
+    // hold Nav with the left hand's middle thumb, use the right hand's keys
+    e.key(0, Side::Left, 3, THUMB_COLS[1], true);
+    e.tick(TAPPING_TERM_MS);
+    assert_eq!(e.layer(), Layer::Nav);
+
+    let right = |e: &mut Engine, now: u32, col: usize| {
+        e.key(now, Side::Right, 1, col, true);
+        let pressed = keyboard_reports(e).last().map(|r| r.keys[0]);
+        e.key(now + 5, Side::Right, 1, col, false);
+        keyboard_reports(e);
+        pressed
+    };
+    assert_eq!(right(&mut e, 100, 4), Some(LEFT), "inner index = left");
+    assert_eq!(right(&mut e, 120, 3), Some(DOWN), "index = down");
+    assert_eq!(right(&mut e, 140, 2), Some(UP), "middle = up");
+    assert_eq!(right(&mut e, 160, 1), Some(RIGHT), "ring = right");
+
+    let bottom = |e: &mut Engine, now: u32, col: usize| {
+        e.key(now, Side::Right, 2, col, true);
+        let pressed = keyboard_reports(e).last().map(|r| r.keys[0]);
+        e.key(now + 5, Side::Right, 2, col, false);
+        keyboard_reports(e);
+        pressed
+    };
+    assert_eq!(bottom(&mut e, 200, 0), Some(INS));
+    assert_eq!(bottom(&mut e, 220, 1), Some(END));
+    assert_eq!(bottom(&mut e, 240, 2), Some(PGUP));
+    assert_eq!(bottom(&mut e, 260, 3), Some(PGDN));
+    assert_eq!(bottom(&mut e, 280, 4), Some(HOME));
 }
 
 /// With both halves linked the numpad is exactly Miryoku's: the right hand holds
@@ -315,7 +362,7 @@ fn mouse_layer_moves_the_pointer() {
 
     keyboard_reports(&mut e);
 
-    press(&mut e, 430, 1, 0, true); // home row col 0 = mouse right
+    press(&mut e, 430, 1, 1, true); // home row col 1 = mouse right (MOUSE_VI)
     let mut moved = None;
     while let Some(r) = e.next_report() {
         if let Report::Mouse(m) = r {
@@ -335,7 +382,7 @@ fn mouse_layer_moves_the_pointer() {
     }
     assert!(repeated, "mouse movement must repeat while held");
 
-    press(&mut e, 500, 1, 0, false);
+    press(&mut e, 500, 1, 1, false);
     let mut stopped = false;
     while let Some(r) = e.next_report() {
         if let Report::Mouse(m) = r {
@@ -430,8 +477,8 @@ fn split_thumb_taps_and_layers_are_faithful_miryoku() {
     e.tick(20 + TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Nav);
     // The *other* hand gets the arrows...
-    assert_eq!(tap_on(&mut e, 300, Side::Right, 1, 1)[0].keys[0], UP);
-    assert_eq!(tap_on(&mut e, 310, Side::Right, 1, 3)[0].keys[0], LEFT);
+    assert_eq!(tap_on(&mut e, 300, Side::Right, 1, 2)[0].keys[0], UP);
+    assert_eq!(tap_on(&mut e, 310, Side::Right, 1, 4)[0].keys[0], LEFT);
     // ...and the holding hand gets the feature column (Boot on the top pinky).
     press_on(&mut e, 320, Side::Left, 0, 0, true);
     assert!(e.take_boot());
@@ -486,7 +533,7 @@ fn mode_switch_keeps_the_local_half_usable() {
     e.tick(TAPPING_TERM_MS);
     assert_eq!(e.layer(), Layer::Nav);
     // In solo mode the half's own home row gives arrows...
-    assert_eq!(tap_on(&mut e, 220, Side::Left, 1, 0)[0].keys[0], RIGHT);
+    assert_eq!(tap_on(&mut e, 220, Side::Left, 1, 1)[0].keys[0], RIGHT);
     press_on(&mut e, 300, Side::Left, 3, 3, false);
 
     // ...after the peer connects the same thumb shows faithful Miryoku: the

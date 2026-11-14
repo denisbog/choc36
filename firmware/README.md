@@ -235,8 +235,8 @@ Z*   RA/X C    D    V                /*   RA/. ,    H    K
 ```
 NAV (middle thumb)         NUM (inner thumb)        SYM (outer thumb)
 UNDO SDEL C+INS S+INS REDO   [  7  8  9  ]            {  &  *  (  }
- →    ↑    ↓    ←    ·       ;  4  5  6  =            :  $  %  ^  +
-END  PGUP PGDN HOME INS      -  1  2  3  \            ~  !  @  #  |
+ ·    →    ↑    ↓    ←       ;  4  5  6  =            :  $  %  ^  +
+INS  END  PGUP PGDN HOME     `  1  2  3  \            ~  !  @  #  |
 ```
 
 ```
@@ -251,8 +251,8 @@ Holding the Button layer turns the three thumbs into the remaining layers:
 ```
 MOUSE (Button + outer thumb)   FUN (Button + inner thumb)   MEDIA (Button + middle thumb)
 UNDO SDEL C+INS S+INS REDO     F12 F7 F8 F9 PSCRN            ·    ·    ·    ·    ·
-→M   ↑M   ↓M   ←M   ·          F11 F4 F5 F6 SLCK            NEXT VOL+ VOL- PREV ·
-→W   ↑W   ↓W   ←W   ·          F10 F1 F2 F3 PAUSE           ·    ·    ·    ·    ·
+·    →M   ↑M   ↓M   ←M         F11 F4 F5 F6 SLCK            ·    NEXT VOL+ VOL- PREV
+·    →W   ↑W   ↓W   ←W         F10 F1 F2 F3 PAUSE           ·    ·    ·    ·    ·
 ```
 
 ### Two engine modes: solo and split
@@ -483,6 +483,16 @@ and the bootloader key.
 cd firmware
 curl -LO https://raw.githubusercontent.com/manna-harbour/miryoku_zmk/master/miryoku/miryoku_babel/miryoku_layer_alternatives.h
 python3 tools/gen_tables.py miryoku_layer_alternatives.h > core/src/tables.rs
+```
+
+`--nav=vi` (the default) selects Miryoku's `MIRYOKU_NAV=VI` option: the
+navigation cluster (Nav, Mouse, Media) sits one key towards the inner index, so
+the arrows land on vim's `hjkl` — home row `·` `→` `↑` `↓` `←` from the pinky to
+the inner index, bottom row `Ins End PgUp PgDn Home`.  `--nav=default` uses
+upstream's "inverted T" instead:
+
+```sh
+python3 tools/gen_tables.py --nav=default miryoku_layer_alternatives.h > core/src/tables.rs
 ```
 
 Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant

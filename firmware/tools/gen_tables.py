@@ -8,6 +8,12 @@ a set of `MIRYOKU_ALTERNATIVES_*` macros (40 bindings per layer: 3 rows of
 usage:
   curl -LO https://raw.githubusercontent.com/manna-harbour/miryoku_zmk/master/miryoku/miryoku_babel/miryoku_layer_alternatives.h
   python3 tools/gen_tables.py miryoku_layer_alternatives.h > core/src/tables.rs
+  python3 tools/gen_tables.py --nav=default miryoku_layer_alternatives.h > core/src/tables.rs
+
+`--nav` selects Miryoku's `MIRYOKU_NAV` option: `vi` (the default here) uses the
+`NAV_VI`/`MOUSE_VI`/`MEDIA_VI` macros, which move the navigation cluster one key
+towards the inner index so the arrows sit where vim's `hjkl` are; `default`
+(the upstream "inverted T") uses the plain macros.
 
 Only the layers this firmware implements are emitted.  Each layer becomes two
 hand tables of 3 rows x 5 columns (rows top/home/bottom, columns pinky ->
@@ -57,6 +63,10 @@ MODS = {
     "RCTRL": "MOD_RCTRL", "RSHFT": "MOD_RSFT", "RSFT": "MOD_RSFT",
     "RALT": "MOD_RALT", "RGUI": "MOD_RGUI", "RCMD": "MOD_RGUI",
 }
+
+# `MIRYOKU_NAV` variants: layer name -> macro suffix.
+NAV_VARIANTS = {"vi": "_VI", "default": ""}
+NAV_VARIANT = "vi"
 
 LAYERS = {
     "BASE": "Base", "NAV": "Nav", "MOUSE": "Mouse", "MEDIA": "Media",
@@ -181,7 +191,16 @@ def parse(path):
 
 
 def main():
-    src = parse(sys.argv[1])
+    global NAV_VARIANT
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    for a in sys.argv[1:]:
+        if a.startswith("--nav="):
+            NAV_VARIANT = a.split("=", 1)[1]
+            if NAV_VARIANT not in NAV_VARIANTS:
+                raise SystemExit("--nav must be one of: %s" % ", ".join(NAV_VARIANTS))
+    if not args:
+        raise SystemExit("usage: gen_tables.py [--nav=vi|default] <miryoku_layer_alternatives.h>")
+    src = parse(args[0])
     if "BASE_COLEMAKDH" not in src:
         raise SystemExit("BASE_COLEMAKDH missing from %s" % sys.argv[1])
 
@@ -206,9 +225,13 @@ def main():
     print("    pub thumbs: [Action; 3],")
     print("}")
     print()
-    for layer, name in (("BASE", "BASE_COLEMAKDH"), ("NAV", "NAV"),
-                        ("MOUSE", "MOUSE"), ("MEDIA", "MEDIA"), ("NUM", "NUM"),
-                        ("SYM", "SYM"), ("FUN", "FUN"), ("BUTTON", "BUTTON")):
+    suffix = NAV_VARIANTS[NAV_VARIANT]
+    for layer, name in (("BASE", "BASE_COLEMAKDH"), ("NAV", "NAV" + suffix),
+                        ("MOUSE", "MOUSE" + suffix), ("MEDIA", "MEDIA" + suffix),
+                        ("NUM", "NUM"), ("SYM", "SYM"), ("FUN", "FUN"),
+                        ("BUTTON", "BUTTON")):
+        if name not in src:
+            raise SystemExit("layer %s missing from the Miryoku header" % name)
         toks = src[name]
         rows = [toks[i * 10:(i + 1) * 10] for i in range(3)]
         left = [[bind(t) for t in r[0:5]] for r in rows]
