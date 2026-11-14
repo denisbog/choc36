@@ -23,6 +23,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | Bonds in flash | **works on hardware** | `0xE0000..0xE2000` via `sequential-storage`; after a UF2 update the log shows `restored the stored bond` and BlueZ re-encrypts with `[smp] Encrypted using bond`, no re-pairing |
 | Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
+| BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; falls back to solo when the peer is absent |
 | latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
 Current board state: **both halves run the current image and are paired.**

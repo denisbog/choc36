@@ -338,6 +338,16 @@ async fn main(_spawner: Spawner) {
 
     let keyboard_fut = async {
         let mut raw = [[false; COLS]; ROWS];
+        // Split link: the other half's matrix, as last seen in its notifications.
+        #[cfg(feature = "ble")]
+        let mut peer_mirror = 0u32;
+        #[cfg(feature = "ble")]
+        let mut split_mode = false;
+        #[cfg(feature = "ble")]
+        let peer_side = match SIDE {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+        };
         let mut stable = [[false; COLS]; ROWS];
         let mut count = [[0u8; COLS]; ROWS];
         let start = Instant::now();
@@ -361,6 +371,46 @@ async fn main(_spawner: Spawner) {
                         stable[r][c] = raw[r][c];
                         engine.key(now_ms, SIDE, r, c, raw[r][c]);
                     }
+                }
+            }
+
+            // ---- split link: publish our matrix, apply the peer's
+            #[cfg(feature = "ble")]
+            {
+                let mut bits = 0u32;
+                for r in 0..ROWS {
+                    for c in 0..COLS {
+                        if raw[r][c] {
+                            bits |= 1 << (r * COLS + c);
+                        }
+                    }
+                }
+                ble::LOCAL_KEYS.store(bits, Ordering::Relaxed);
+
+                let up = ble::SPLIT_UP.load(Ordering::Relaxed);
+                if up != split_mode {
+                    split_mode = up;
+                    if up {
+                        info!("engine: split mode, both halves share one layer stack");
+                        engine.set_mode(Mode::Split);
+                    } else {
+                        info!("engine: solo mode, this half is on its own");
+                        engine.release_hand(peer_side);
+                        engine.set_mode(Mode::Solo(SIDE));
+                    }
+                }
+                let peer = ble::PEER_KEYS.load(Ordering::Relaxed);
+                let changed = peer ^ peer_mirror;
+                if changed != 0 {
+                    for r in 0..ROWS {
+                        for c in 0..COLS {
+                            let bit = 1u32 << (r * COLS + c);
+                            if changed & bit != 0 {
+                                engine.key(now_ms, peer_side, r, c, peer & bit != 0);
+                            }
+                        }
+                    }
+                    peer_mirror = peer;
                 }
             }
 
@@ -424,8 +474,18 @@ async fn main(_spawner: Spawner) {
                 }
             }
 
+            // A split peer is subscribed: it types for both halves, so this one
+            // must stay silent or every key would arrive twice.
+            #[cfg(feature = "ble")]
+            let muted = ble::MUTED.load(Ordering::Relaxed);
+            #[cfg(not(feature = "ble"))]
+            let muted = false;
+
             engine.tick(now_ms);
             while let Some(report) = engine.next_report() {
+                if muted {
+                    continue;
+                }
                 // Never block the scan loop on either link.
                 #[cfg(feature = "ble")]
                 if ble_up {

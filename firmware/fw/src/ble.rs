@@ -11,7 +11,7 @@
 //! a set of PPI channels and `RNG`; the matrix, the USB driver and the
 //! `embassy-time` driver (RTC1) are untouched by that.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use defmt::{debug, info, unwrap, warn};
 use embassy_executor::Spawner;
@@ -35,6 +35,48 @@ use miryoku_core::Report;
 
 /// True while a central is connected and the HID reports can be notified.
 pub static CONNECTED: AtomicBool = AtomicBool::new(false);
+
+// ------------------------------------------------------------- split link
+//
+// The halves are two independent BLE devices, but Miryoku needs them to be one
+// keyboard: a thumb on one hand has to change the *other* hand's keys.  The
+// link that does that is a private GATT service on each half:
+//
+// * 16-bit UUIDs from the vendor range: `0xFF10` service, `0xFF11` keys.
+// * The **left** half is the split central: it connects to the right half's
+//   fixed address, subscribes, and from then on feeds the peer's key state into
+//   its engine as `Side::Right` in `Mode::Split` -- so it is the half that types,
+//   and the right half only supplies its matrix (hold `Num` with a right thumb,
+//   type the digits with the left hand).
+// * The **right** half serves the split characteristic and, while a peer is
+//   subscribed, suppresses its own HID output (both links) so nothing is typed
+//   twice.
+// * When the link is down both halves fall back to `Mode::Solo`.
+
+pub const SPLIT_SERVICE: Uuid = Uuid::new_short(0xFF10);
+pub const SPLIT_KEYS: Uuid = Uuid::new_short(0xFF11);
+
+/// This half's 18-bit matrix state, bit `row * COLS + col`, maintained by the
+/// scan loop; the serving half notifies it to the peer.
+pub static LOCAL_KEYS: AtomicU32 = AtomicU32::new(0);
+/// The peer half's matrix state, as last notified (central side only).
+pub static PEER_KEYS: AtomicU32 = AtomicU32::new(0);
+/// True while the two halves are linked.
+pub static SPLIT_UP: AtomicBool = AtomicBool::new(false);
+/// True on the serving half while a peer is subscribed: this half must not emit
+/// HID reports, the peer is typing.
+pub static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// The fixed address of a half (both halves advertise a fixed random address).
+pub fn address_of(side: Side) -> Address {
+    match side {
+        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
+        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
+    }
+}
+
+/// Which half is the split central (it types, the other one only reports keys).
+const SPLIT_CENTRAL: Side = Side::Left;
 
 /// Max number of connections and L2CAP channels (one central, signal + att).
 const CONNECTIONS_MAX: usize = 1;
@@ -127,6 +169,15 @@ pub struct SdcPpi {
 #[gatt_server]
 struct Server {
     hid: HidService,
+    split: SplitService,
+}
+
+/// The private split service (see the `split link` notes above).
+#[gatt_service(uuid = "ff10")]
+struct SplitService {
+    /// This half's matrix state: three bytes, bit `row * 5 + col`, little endian.
+    #[characteristic(uuid = "ff11", notify)]
+    keys: [u8; 3],
 }
 
 /// HID over GATT: report map + one input report per report ID.
@@ -171,7 +222,7 @@ pub fn build_controller(
 ) {
     static MPSL: StaticCell<mpsl::MultiprotocolServiceLayer<'static>> = StaticCell::new();
     static SESSION_MEM: StaticCell<mpsl::SessionMem<1>> = StaticCell::new();
-    static SDC_MEM: StaticCell<sdc::Mem<4096>> = StaticCell::new();
+    static SDC_MEM: StaticCell<sdc::Mem<16384>> = StaticCell::new();
     static RNG: StaticCell<rng::Rng<'static, Async>> = StaticCell::new();
 
     let lfclk_cfg = mpsl::raw::mpsl_clock_lfclk_cfg_t {
@@ -206,8 +257,15 @@ pub fn build_controller(
 
     let rng = RNG.init(rng::Rng::new(p.rng, BleIrqs));
 
-    let builder = unwrap!(sdc::Builder::new()).support_adv().support_peripheral();
-    let builder = unwrap!(builder.peripheral_count(1));
+    // One peripheral connection for the host, one more for the other half's
+    // split link, plus the central role to reach the peer.
+    let builder = unwrap!(sdc::Builder::new())
+        .support_adv()
+        .support_peripheral()
+        .support_scan()
+        .support_central();
+    let builder = unwrap!(builder.peripheral_count(2));
+    let builder = unwrap!(builder.central_count(1));
     let builder = unwrap!(builder.buffer_cfg(
         L2CAP_MTU as u16,
         L2CAP_MTU as u16,
@@ -241,10 +299,7 @@ pub async fn run(
     side: Side,
     reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
 ) {
-    let address = match side {
-        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
-        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
-    };
+    let address = address_of(side);
     let name = match side {
         Side::Left => "choc36 left",
         Side::Right => "choc36 right",
@@ -314,16 +369,36 @@ pub async fn run(
         appearance: &appearance::human_interface_device::KEYBOARD,
     })));
 
+    // One half is the split central: it links to the other half and does the
+    // typing for both (Miryoku's cross-hand layers need a common engine).
+    let peer_address = address_of(other_side(side));
+    if side == SPLIT_CENTRAL {
+        if let Ok(task) = split_central_task(stack, peer_address) {
+            spawner.spawn(task);
+        } else {
+            warn!("BLE: split central task already spawned");
+        }
+    }
+
     loop {
         match advertise(name, &mut peripheral, &server).await {
             Ok(conn) => {
-                info!("BLE: connected");
+                // The other half connects as a central too; tell it apart by its
+                // fixed address, because it gets no HID output.
+                let is_peer = conn.raw().peer_address() == peer_address;
+                if is_peer {
+                    info!("BLE: split peer connected");
+                } else {
+                    info!("BLE: connected");
+                }
                 // Accept bonding, so the central's key can be kept (RAM only for
                 // now) and the link can be encrypted.
                 if conn.raw().set_bondable(true).is_err() {
                     warn!("BLE: could not set bondable");
                 }
-                CONNECTED.store(true, Ordering::Release);
+                if !is_peer {
+                    CONNECTED.store(true, Ordering::Release);
+                }
                 // Ask for a HID-friendly interval in the background: the
                 // request waits for the central's L2CAP answer, and blocking
                 // here would stop us servicing GATT while the host discovers
@@ -334,11 +409,25 @@ pub async fn run(
                     warn!("BLE: connection parameter task busy");
                 }
                 let gatt = gatt_events(&server, &conn, &mut map_storage, &mut data_buffer);
-                let notify = notify_reports(&server, &conn, reports);
-                match embassy_futures::select::select(gatt, notify).await {
-                    embassy_futures::select::Either::First(()) => info!("BLE: gatt task finished"),
-                    embassy_futures::select::Either::Second(()) => info!("BLE: notify task finished"),
+                let hid = notify_reports(&server, &conn, reports);
+                // A peer connection streams our matrix instead of typing.
+                let split = split_serve(&server, &conn, is_peer);
+                match embassy_futures::select::select(
+                    embassy_futures::select::select(gatt, hid),
+                    split,
+                )
+                .await
+                {
+                    embassy_futures::select::Either::First(embassy_futures::select::Either::First(())) => {
+                        info!("BLE: gatt task finished")
+                    }
+                    embassy_futures::select::Either::First(embassy_futures::select::Either::Second(())) => {
+                        info!("BLE: notify task finished")
+                    }
+                    embassy_futures::select::Either::Second(()) => info!("BLE: split serve finished"),
                 }
+                MUTED.store(false, Ordering::Release);
+                SPLIT_UP.store(false, Ordering::Release);
                 // Whichever side ended, the link may still be up (a failed
                 // notification does not close it).  Tear it down explicitly:
                 // re-advertising while a connection is still alive leaves the
@@ -500,6 +589,8 @@ async fn notify_reports(
 
     loop {
         match reports.receive().await {
+            // Muted: a peer is subscribed and types for both halves.
+            _ if MUTED.load(Ordering::Relaxed) => {}
             Report::Keyboard(r) => {
                 debug!("BLE: keyboard report {=[u8]:x}", r.to_payload());
                 if server
@@ -528,4 +619,186 @@ async fn notify_reports(
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ split link
+
+/// The other half.
+fn other_side(side: Side) -> Side {
+    match side {
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+    }
+}
+
+/// Encode an 18-bit matrix state (bit `row * COLS + col`) as three bytes.
+fn encode_keys(state: u32) -> [u8; 3] {
+    [
+        (state & 0xFF) as u8,
+        ((state >> 8) & 0xFF) as u8,
+        ((state >> 16) & 0xFF) as u8,
+    ]
+}
+
+/// Serve the split characteristic: notify the peer our matrix whenever it changes.
+///
+/// Runs for every connection but does nothing unless the peer (identified by its
+/// fixed address) is the one connected.  While it is subscribed this half is
+/// muted, so the typing half produces the reports.
+async fn split_serve(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    is_peer: bool,
+) {
+    if !is_peer {
+        core::future::pending::<()>().await;
+        return;
+    }
+
+    let mut last = u32::MAX;
+    let mut muted = false;
+    loop {
+        Timer::after_millis(10).await;
+        let subscribed = server.split.keys.should_notify(conn);
+        if subscribed != muted {
+            muted = subscribed;
+            MUTED.store(subscribed, Ordering::Release);
+            if subscribed {
+                info!("BLE: split peer subscribed, muting this half");
+            } else {
+                info!("BLE: split peer unsubscribed");
+            }
+        }
+        let state = LOCAL_KEYS.load(Ordering::Relaxed);
+        if state == last && !subscribed {
+            continue;
+        }
+        if state == last {
+            continue;
+        }
+        last = state;
+        if subscribed {
+            let keys = encode_keys(state);
+            if server.split.keys.notify(conn, &keys, false).await.is_err() {
+                warn!("BLE: split notification failed");
+                break;
+            }
+        }
+    }
+    MUTED.store(false, Ordering::Release);
+}
+
+/// The split central: connect to the other half, subscribe to its matrix and keep
+/// `PEER_KEYS` up to date.  The main loop turns that into `Side::<peer>` key
+/// events in `Mode::Split`.
+#[embassy_executor::task]
+async fn split_central_task(
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    peer: Address,
+) {
+    let mut reported_down = false;
+    loop {
+        let accept_list = [peer];
+        let config = ConnectConfig {
+            scan_config: ScanConfig {
+                active: false,
+                filter_accept_list: &accept_list,
+                timeout: embassy_time::Duration::from_secs(8),
+                ..Default::default()
+            },
+            connect_params: RequestedConnParams {
+                min_connection_interval: embassy_time::Duration::from_millis(15),
+                max_connection_interval: embassy_time::Duration::from_millis(30),
+                max_latency: 0,
+                min_event_length: embassy_time::Duration::from_millis(0),
+                max_event_length: embassy_time::Duration::from_millis(0),
+                supervision_timeout: embassy_time::Duration::from_secs(4),
+            },
+        };
+
+        let mut central = stack.central();
+        match central.connect(&config).await {
+            Ok(conn) => {
+                reported_down = false;
+                info!("BLE: split peer link up");
+                split_client(stack, &conn).await;
+                conn.disconnect();
+                info!("BLE: split link down");
+            }
+            Err(_) => {
+                // The other half is off, busy or out of range: stay solo.  Say so
+                // once per outage instead of every retry.
+                if !reported_down {
+                    reported_down = true;
+                    info!("BLE: split peer not reachable, running solo");
+                }
+            }
+        }
+        SPLIT_UP.store(false, Ordering::Release);
+        PEER_KEYS.store(0, Ordering::Release);
+        Timer::after_millis(3000).await;
+    }
+}
+
+/// Subscribe to the peer's split characteristic and pump its key state into
+/// `PEER_KEYS` until the link goes away.
+async fn split_client(
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    conn: &Connection<'_, DefaultPacketPool>,
+) {
+    let client = match GattClient::<_, DefaultPacketPool, 4>::new(stack, conn).await {
+        Ok(client) => client,
+        Err(_) => {
+            warn!("BLE: split gatt client failed");
+            return;
+        }
+    };
+
+    let pump = async {
+        let services = match client.services_by_uuid(&SPLIT_SERVICE).await {
+            Ok(services) => services,
+            Err(_) => {
+                warn!("BLE: split service not found");
+                return;
+            }
+        };
+        let Some(service) = services.first().cloned() else {
+            warn!("BLE: split service empty");
+            return;
+        };
+        let characteristic = match client
+            .characteristic_by_uuid::<[u8; 3]>(&service, &SPLIT_KEYS)
+            .await
+        {
+            Ok(characteristic) => characteristic,
+            Err(_) => {
+                warn!("BLE: split characteristic not found");
+                return;
+            }
+        };
+        let mut listener = match client.subscribe(&characteristic, false).await {
+            Ok(listener) => listener,
+            Err(_) => {
+                warn!("BLE: split subscribe failed");
+                return;
+            }
+        };
+        SPLIT_UP.store(true, Ordering::Release);
+        info!("BLE: split link encrypted and subscribed");
+        loop {
+            let notification = listener.next().await;
+            let data = notification.as_ref();
+            if data.len() >= 3 {
+                let state = u32::from(data[0]) | (u32::from(data[1]) << 8) | (u32::from(data[2]) << 16);
+                PEER_KEYS.store(state, Ordering::Release);
+            }
+        }
+    };
+
+    match embassy_futures::select::select(client.task(), pump).await {
+        embassy_futures::select::Either::First(_) => info!("BLE: split client task ended"),
+        embassy_futures::select::Either::Second(()) => {}
+    }
+    SPLIT_UP.store(false, Ordering::Release);
+    PEER_KEYS.store(0, Ordering::Release);
 }

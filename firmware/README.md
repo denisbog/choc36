@@ -402,14 +402,35 @@ with ATT `0x0e`, so use a phone/tablet or wait for the GATT fix.  See
 [`TASKS.md`](TASKS.md) for the hardware log, the `0x0e` debug steps and the DFU
 checklist used for every firmware change.
 
-## Bluetooth split (future)
+## Bluetooth split link
 
-The engine already supports the other half of the picture: `Mode::Split` with
-two-hand events (`engine.key(now, hand, row, col, pressed)`), faithful Miryoku
-thumbs and cross-hand mods.  Adding a split link later means notifying the
-peripheral half's 18-bit key state over a second characteristic and feeding it
-to the central half's engine with `Side::Right`, switching `Mode::Solo` →
-`Mode::Split` on connect and back (plus `release_hand`) on disconnect.
+The halves are two independent BLE devices, but Miryoku needs them to behave as
+one keyboard — a thumb on the right hand has to change the *left* hand's keys
+(hold `Num` with a right thumb, type the digits with the left hand).  The link
+that does it is a private GATT service (`ff10`, characteristic `ff11`, plaintext;
+see `fw/src/ble.rs`):
+
+* The **left** half is the split **central**: it connects to the right half's
+  fixed address, subscribes to its matrix state and feeds it into its own engine
+  as `Side::Right` in `Mode::Split`.  It is therefore the half that types, for
+  both halves.
+* The **right** half serves the characteristic: every change of its 18-bit matrix
+  is notified to the peer.  While a peer is subscribed it is **muted** — no USB
+  and no BLE HID output — so nothing is typed twice.
+* Link down (peer off, out of range, already connected to a host) ⇒ both halves
+  fall back to `Mode::Solo` as before, so a single half still works on its own.
+
+Requirements and limits of this first version:
+
+* Both halves must be powered at the same time, and the right half must not be
+  connected to a host over BLE: it has one connection slot, which the split
+  needs.  Cable-connected halves (as during development) are fine — USB HID is
+  not a BLE connection.
+* The split characteristic is **not encrypted**: pairing halves with each other
+  (they can both store bonds now) is the next hardening step.
+* `sdc::Mem` had to grow to 16 KB for two peripheral connections plus the
+  central role; a smaller buffer silently failed to boot (the panic handler
+  dropped into the UF2 bootloader, which looked like a rejected image).
 
 ## Boot details worth knowing
 
