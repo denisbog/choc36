@@ -152,18 +152,37 @@ fixes the record (and is the recommended way to flash).
 
 ### LED status
 
-The module's red LED (`P0.26`, inside the XIAO) is the only status output:
+The module's red LED (`P0.26`, inside the XIAO module — not a part on the PCB) is
+the firmware's only output.  Everything below is decided in one place,
+`fw/src/main.rs` (the `match battery::state()` block in the scan loop), and the
+battery warnings deliberately override the link indication:
 
-| LED | meaning |
-|---|---|
-| off | USB build: the firmware did not get past clock/`embassy_nrf::init`; BLE build: no link, done advertising (or a central is connected) |
-| blinking (2 Hz) | running, waiting for a link (BLE build only blinks for the first 30 s after boot) |
-| on | USB configured — typing works |
-| short blink every 5 s | battery low (< 3.6 V) |
-| three fast blinks, then dark | battery at the cutoff: the MCU is going to System OFF |
+| LED | meaning | cause |
+|---|---|---|
+| **steady on** | USB configured — typing works | the host enumerated the device (`CONFIGURED`) |
+| **dark** | nothing to show: no USB host, no BLE central connected, and the 30 s advertising blink is over — or the firmware never got past clock/`embassy_nrf::init` on a USB-only build | normal on battery; on a USB-only build a permanently dark LED after flashing means a boot problem (`set-vtor`, or an image not linked at `0x27000`) |
+| **blinking, 2 Hz** | BLE build, no central connected: advertising and waiting for a host.  It stops after `BLE_STATUS_BLINK_MS` = 30 s so a wireless half does not burn power on a status light | `now_ms < 30_000` and neither USB nor a BLE link |
+| **one short flash every 5 s** | **battery low**: the cell read ≤ `WARN_MV` (3600 mV).  Keep typing, charge or replace the cell | `battery::State::Low` |
+| **three fast blinks (120 ms on/off), then dark** | **battery at the cut-off**: three consecutive readings at ≤ `CUTOFF_MV` (3450 mV), the MCU is entering **System OFF** (~1.5 µA).  Press any key to wake it; if the cell is still empty it blinks and shuts down again | `battery::State::Critical` |
 
-In the BLE build the LED is dark while a central is connected, so a wireless
-half on battery does not burn power on a status light.
+Worth knowing when reading the LED:
+
+* **Hysteresis.** `Low` is sticky: it clears only when a reading reaches
+  `RECOVER_MV` (3700 mV — what the charge rail does the moment USB is plugged
+  in), on a fresh boot (`Unknown`), or during the first three fast readings after
+  boot.  So a half can blink "low" at 3677 mV because it dipped below 3600 mV
+  earlier; it is not recomputed from the current value alone.
+* **USB wins over the link state** for a healthy battery: steady on.  Only a
+  battery warning outranks it.
+* **A connected central makes the LED dark** in the BLE build, and a half that is
+  muted because the *other* half is typing looks the same as an idle one — the
+  LED says nothing about the split link.  Check that from the host side instead:
+  if the serving half still advertises (`bluetoothctl scan on` shows
+  `choc36 right`), the split link is down.
+* **No cell fitted** (the state of these boards) means the divider is reading the
+  charge rail; a dip can latch `Low` and the cut-off could eventually fire.  Fit
+  a cell, or make `battery::Monitor` ignore the divider while USB powers the
+  board.
 
 ## Battery monitoring and cutoff
 
