@@ -283,12 +283,15 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
    layer tables are currently no-ops and would fit the USB↔BLE switch.  The LED
    and the unplugged-USB-reset problems are already addressed.
    **Over-discharge cutoff is implemented** (`fw/src/battery.rs`, see
-   `README.md` § "Battery monitoring and cutoff").  Still to verify on
-   hardware: that this "Super 52840" clone really carries the XIAO battery
-   divider (1 M/510 k on P0.31, gated by P0.14) — watch the RTT log for
-   `battery <n> mV`; if it says `unreadable`, switch `battery::SOURCE` to
-   `ExternalDivider` and wire 1 M/2 M from BAT+ to D5 (P0.05).  Also worth
-   adding later: a BLE Battery Service (0x180F) fed from the same reading.
+   `README.md` § "Battery monitoring and cutoff").  **Divider verified on
+   hardware (2025-11-15, cell fitted)**: `battery 3766 mV` (left) / `3863 mV`
+   (right) while on USB and charging, vs 3710 / 3800 mV on a bench meter — a
+   consistent +56…+63 mV charging offset, and the 97 mV vs 90 mV difference
+   between the halves matches, so the ratio and the SAADC maths are right.
+   `SOURCE = ModuleDivider` stays, no `ExternalDivider` wiring.  Still open: a
+   BLE Battery Service (0x180F) fed from `battery::millivolts` — the only way to
+   read the *resting* cell voltage without a cable (and it gives hosts a battery
+   indicator).
    **Two-stage idle sleep** (`fw/src/power.rs`, see `README.md` § "Idle
    sleep"): two minutes without a key change on either half -> light sleep
    (scan/LED/advertisement/split retry parked, GPIOTE-port-event wake, the key

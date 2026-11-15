@@ -188,10 +188,17 @@ Worth knowing when reading the LED:
   LED says nothing about the split link.  Check that from the host side instead:
   if the serving half still advertises (`bluetoothctl scan on` shows
   `choc36 right`), the split link is down.
-* **No cell fitted** (the state of these boards) means the divider is reading the
-  charge rail; a dip can latch `Low` and the cut-off could eventually fire.  Fit
-  a cell, or make `battery::Monitor` ignore the divider while USB powers the
-  board.
+* **A cell is fitted now** (both halves, 2025-11-15), so `ModuleDivider` really
+  measures the cell.  **While USB is plugged in the reading tracks the charge
+  rail, not the resting cell**: measured against a bench meter, left 3766 mV
+  (firmware) vs 3710 mV (cell) and right 3863 vs 3800, i.e. a consistent
+  +56…+63 mV while charging.  The *difference* between the halves survives
+  (97 mV firmware vs 90 mV meter), so the divider ratio and the SAADC maths hold
+  — with 1 % resistors a 1 M/510 k divider's ratio alone can be off by ~±2 %
+  (±55 mV at 3.7 V) and the charging drop adds the rest.  `SOURCE =
+  ModuleDivider` is therefore correct and needs no calibration.  To compare with
+  a meter, unplug the cable (a wireless readout would need the Battery Service,
+  which does not exist yet).
 
 ### Which half is which (mirrored typing)
 
