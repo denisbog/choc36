@@ -430,6 +430,11 @@ cheapest wins.
   the last block — that is success, not a failed write.
 * No battery yet; each half needs USB power.  With the cable in the host, USB is
   configured but BLE takes precedence when connected (since `881b614`).
+* Both halves were reflashed 2025-11-15 with the *correct* images after a
+  mix-up (each half carried the other's `--features` build, which showed up as
+  mirrored typing); the host was re-paired against the left half and the split
+  link is encrypted.  Which image belongs on which board is now documented in
+  `README.md` § "Which half is which (mirrored typing)".
 * Switches: **confirmed on hardware (2025-11-14, right half)** — keys register
   and type over USB, so the COL2ROW diodes are populated the right way round and
   the scan (drive a column high, rows pulled down) is correct.

@@ -208,6 +208,14 @@ the **firmware**, not to the board, so it swaps with it):
 ./tools/flash.sh right dist/choc36-left-ble.uf2  --no-build   # the half whose USB name says "right"
 ```
 
+To *identify* the physical sides without guessing: unplug one half, note which
+`/dev/ttyACM*` disappears (its `ID_MODEL` names the firmware, not the board), plug
+it back in and compare `/dev/serial/by-path/` — the port that stayed present the
+whole time is the half that was not unplugged.  That is how the 2025-11-15 mix-up
+was found and fixed: both halves had been flashed with the other's image, which
+shows up as *mirrored typing* (each hand producing the other hand's characters)
+and nothing else.
+
 Everything else — matrix, diodes, link, sleep — is identical on both.
 
 ## Battery monitoring and cutoff
