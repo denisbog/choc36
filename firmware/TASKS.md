@@ -270,9 +270,15 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
 3. ~~**Bond persistence**~~ — done: `sequential-storage` over
    `nrf_sdc::mpsl::Flash` in the pages `0xE0000..0xE2000`, postcard-serialised
    `BondInformation`.  Survives UF2 updates (they only rewrite the application).
-   Remaining nit: bonds are not removed when a peer drops them — trouble raises
-   `GattConnectionEvent::BondLost`, which is only logged today; it should delete
-   the flash entry and re-allow pairing.
+   **Open (bit us on 2025-11-15):** the store is *single-slot* — one
+   `StoredBond` under the constant key `()` — so any other central that pairs
+   (phone, or the split peer once the halves pair with each other) overwrites
+   it, and the next connect from the original host dies in SMP
+   (`le-connection-abort-by-local` from the host, `ServicesResolved` never true,
+   `bluetoothctl pair` then says `AlreadyExists`).  Fix: key the `MapStorage` by
+   `BondInformation::identity` and keep several bonds; and delete the entry on
+   `GattConnectionEvent::BondLost` (only logged today) so the device re-allows
+   pairing when a host drops its side.
 4. **Battery/power**: connection-interval tuning (the 15–30 ms request above is
    the first step), `peripheral_latency` once the host accepts it, and
    (optionally) a Miryoku `Output Toggle` key — `u_out_tog`/`bt_sel_*` in the
@@ -395,9 +401,18 @@ cheapest wins.
    module's 1 M/510 k divider keeps drawing ~2.3 µA while the MCU sleeps — sleep
    current is ~3.8 µA rather than ~1.5 µA.  Seeed advises *against* driving the
    pin high (with the divider open, P0.31 would sit at ~3.6 V), so this stays.
-7. **Battery Service** (`0x180F`) fed from `battery::millivolts`, and deleting a
-   bond from flash on `GattConnectionEvent::BondLost` — both already listed under
-   "Next implementation steps".
+7. **Battery Service** (`0x180F`) fed from `battery::millivolts`.
+8. **Multi-bond store** (single slot today) and `BondLost` cleanup — see item 3
+   under "Next implementation steps"; this is the one that actually broke pairing
+   on 2025-11-15.
+9. **HOGP binding on the host** (BLE typing still unproven): after pairing, this
+   laptop shows `ServicesResolved: yes` but creates no `/dev/input/…choc36…`
+   node, and `lsmod` shows `uhid` + `bluetooth` but **`hidp` not loaded**
+   (`CONFIG_BT_HIDP=m`, kernel 7.3.1) — the kernel's LE-HID client is what makes
+   the input device.  Next: `sudo modprobe hidp`, reconnect, check for the node;
+   if that fixes it, document it in the README troubleshooting section instead of
+   blaming BlueZ.  Only then is "typing works over BLE" a closed item, and the
+   `0x0e`/"BlueZ never binds HOGP" notes further up can be rewritten.
 
 ## Hardware state
 
