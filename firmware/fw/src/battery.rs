@@ -149,6 +149,20 @@ pub fn millivolts() -> Option<u16> {
     }
 }
 
+/// State of charge in percent, from the cell voltage: a crude "full / half /
+/// empty" indicator, not a fuel gauge -- a Li-ion's voltage curve is flat in the
+/// middle.  3.40 V (`CUTOFF_MV` and below) = 0 %, 4.20 V = 100 %.  Note that the
+/// reading tracks the charge rail while USB is plugged in, so the number reads
+/// high on a cable.
+// Only the BLE build consumes this; the USB-only build has no GATT service.
+#[allow(dead_code)]
+pub fn level_percent_of(mv: u16) -> u8 {
+    const EMPTY_MV: u32 = 3400;
+    const FULL_MV: u32 = 4200;
+    let mv = (mv as u32).clamp(EMPTY_MV, FULL_MV);
+    (((mv - EMPTY_MV) * 100) / (FULL_MV - EMPTY_MV)) as u8
+}
+
 /// Coarse state, for the LED and for the cutoff decision in the keyboard loop.
 pub fn state() -> State {
     match STATE.load(Ordering::Relaxed) {

@@ -248,6 +248,7 @@ pub struct SdcPpi {
 struct Server {
     hid: HidService,
     split: SplitService,
+    battery: BatteryService,
 }
 
 /// The private split service (see the `split link` notes above).
@@ -294,6 +295,19 @@ struct HidService {
     #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_consumer: [u8; 2],
+}
+
+/// GATT Battery Service (`0x180F`): the standard state of charge plus, as a
+/// vendor characteristic, the raw SAADC reading in millivolts -- the percentage
+/// alone cannot answer "is the cell really 3.7 V / is the divider right".
+#[gatt_service(uuid = service::BATTERY)]
+struct BatteryService {
+    /// State of charge in percent (`0x2A19`), from [`crate::battery::level_percent_of`].
+    #[characteristic(uuid = "2a19", read, notify, value = 0)]
+    level: u8,
+    /// Cell voltage in millivolts, little endian (vendor `0xFF21`).
+    #[characteristic(uuid = "ff21", read, notify, value = 0)]
+    millivolts: u16,
 }
 
 // ---------------------------------------------------------------- bring-up
@@ -618,13 +632,16 @@ async fn serve(
     let hid = notify_reports(server, conn, reports);
     let split = split_serve(server, conn);
     let sleep = wait_for_sleep();
-    use embassy_futures::select::Either4;
-    match embassy_futures::select::select4(gatt, hid, split, sleep).await {
-        Either4::First(()) => info!("BLE: gatt task finished"),
-        Either4::Second(()) => info!("BLE: notify task finished"),
-        Either4::Third(()) => info!("BLE: split serve finished"),
+    let battery = battery_reports(server, conn);
+    use embassy_futures::select::Either5;
+    match embassy_futures::select::select5(gatt, hid, split, sleep, battery).await {
+        Either5::First(()) => info!("BLE: gatt task finished"),
+        Either5::Second(()) => info!("BLE: notify task finished"),
+        Either5::Third(()) => info!("BLE: split serve finished"),
         // The caller disconnects; the half is on its way to System OFF.
-        Either4::Fourth(()) => info!("BLE: closing the link for sleep"),
+        Either5::Fourth(()) => info!("BLE: closing the link for sleep"),
+        // Only if a notification fails, which means the link is going away.
+        Either5::Fifth(()) => info!("BLE: battery task finished"),
     }
 }
 
@@ -710,6 +727,44 @@ async fn forget_bond(
     match store.remove_item(&mut data_buffer, &key).await {
         Ok(()) => info!("BLE: dropped the stale bond from flash"),
         Err(_) => warn!("BLE: could not delete the bond from flash"),
+    }
+}
+
+/// Keep the battery characteristics current and notify a subscribed central when
+/// the reading changes (the cell is sampled every 30 s, so this is a 30 s poll).
+///
+/// Updating the stored value is what makes a plain GATT *read* work; the
+/// notification is what a host needs to refresh its indicator without asking.
+async fn battery_reports(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>) {
+    let mut last: Option<u16> = None;
+    loop {
+        if let Some(mv) = crate::battery::millivolts() {
+            let level = crate::battery::level_percent_of(mv);
+            // A read returns these, even between notifications.
+            server.set(&server.battery.millivolts, &mv).ok();
+            server.set(&server.battery.level, &level).ok();
+            if last != Some(mv) {
+                let level_changed = last.map(crate::battery::level_percent_of) != Some(level);
+                last = Some(mv);
+                if level_changed {
+                    info!("BLE: battery {} mV, {} %", mv, level);
+                } else {
+                    debug!("BLE: battery {} mV", mv);
+                }
+            }
+            // Notify a subscribed central on *every* sample (30 s), not only when
+            // the reading moves: a host that reconnects otherwise keeps showing
+            // whatever number it cached, and two extra bytes per 30 s are nothing
+            // next to the connection's own traffic.
+            if server.battery.level.should_notify(conn)
+                && (server.battery.millivolts.notify(conn, &mv, false).await.is_err()
+                    || server.battery.level.notify(conn, &level, false).await.is_err())
+            {
+                warn!("BLE: battery notification failed");
+                return;
+            }
+        }
+        Timer::after_millis(30_000).await;
     }
 }
 

@@ -197,8 +197,8 @@ Worth knowing when reading the LED:
   — with 1 % resistors a 1 M/510 k divider's ratio alone can be off by ~±2 %
   (±55 mV at 3.7 V) and the charging drop adds the rest.  `SOURCE =
   ModuleDivider` is therefore correct and needs no calibration.  To compare with
-  a meter, unplug the cable (a wireless readout would need the Battery Service,
-  which does not exist yet).
+  a meter, unplug the cable and read the BLE Battery Service (`0xFF21`, see
+  § "Bluetooth") — that is the resting cell voltage.
 
 ### Which half is which (mirrored typing)
 
@@ -506,6 +506,28 @@ wirelessly on its own:
     with our key failed) marks the bond stale; it is deleted from RAM and flash
     only when the attempt ends without a new bond, because a successful re-pair
     overwrites the same entry.
+* **Battery Service** (`0x180F`): the standard state-of-charge characteristic
+  (`0x2A19`, `read`+`notify`) fed from `battery::millivolts`, plus a **vendor
+  characteristic `0xFF21`** carrying the raw SAADC reading in millivolts (little
+  endian) — the percentage alone cannot answer "is the cell really 3.7 V / is the
+  divider right".  Both are updated from the 30 s battery sample and notified to a
+  subscribed central on every sample; Linux exposes the level as
+  `org.bluez.Battery1.Percentage` (upower/desktop indicators pick it up), and the
+  voltage can be read straight out of `gdbus`:
+
+  ```sh
+  dev=/org/bluez/hci0/dev_FF_E4_05_08_8F_FF
+  svc=$(gdbus call --system --dest org.bluez --object-path / \
+        --method org.freedesktop.DBus.ObjectManager.GetManagedObjects \
+        | tr ',' '\n' | grep -B1 -m1 "0000ff21" | grep -o "/org/bluez/hci0/[^']*char[0-9a-f]*")
+  gdbus call --system --dest org.bluez --object-path "$svc" \
+        --method org.bluez.GattCharacteristic1.ReadValue '{}'     # e.g. ([byte 0xb6, 0x0e],) = 3766 mV
+  gdbus call --system --dest org.bluez --object-path "$dev" \
+        --method org.freedesktop.DBus.Properties.Get org.bluez.Battery1 Percentage
+  ```
+
+  The percentage is a straight line from 3.40 V (`CUTOFF_MV`, 0 %) to 4.20 V
+  (100 %), i.e. a "full / half / empty" indicator, not a fuel gauge.
 * **Security RNG**: `trouble-host` 0.8.0 seeds its security manager with a
   constant, so `vendor/trouble-host` (wired in with `[patch.crates-io]`, see
   `vendor/trouble-host/PATCHES.md`) makes `Stack::set_random_generator_seed`

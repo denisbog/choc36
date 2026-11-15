@@ -289,9 +289,9 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
    consistent +56…+63 mV charging offset, and the 97 mV vs 90 mV difference
    between the halves matches, so the ratio and the SAADC maths are right.
    `SOURCE = ModuleDivider` stays, no `ExternalDivider` wiring.  Still open: a
-   BLE Battery Service (0x180F) fed from `battery::millivolts` — the only way to
-   read the *resting* cell voltage without a cable (and it gives hosts a battery
-   indicator).
+   ~~BLE Battery Service~~ **done** (see item 7): read `0xFF21` (millivolts) or
+   `org.bluez.Battery1.Percentage` over BLE, which is how the *resting* cell
+   voltage is checked now.
    **Two-stage idle sleep** (`fw/src/power.rs`, see `README.md` § "Idle
    sleep"): two minutes without a key change on either half -> light sleep
    (scan/LED/advertisement/split retry parked, GPIOTE-port-event wake, the key
@@ -402,7 +402,11 @@ cheapest wins.
    module's 1 M/510 k divider keeps drawing ~2.3 µA while the MCU sleeps — sleep
    current is ~3.8 µA rather than ~1.5 µA.  Seeed advises *against* driving the
    pin high (with the divider open, P0.31 would sit at ~3.6 V), so this stays.
-7. **Battery Service** (`0x180F`) fed from `battery::millivolts`.
+7. ~~**Battery Service** (`0x180F`)~~ — **done**: `0x2A19` percentage (3.40 V =
+   0 %, 4.20 V = 100 %) plus a vendor `0xFF21` with the raw millivolts, both
+   `read`+`notify` from the 30 s sample; Linux exposes
+   `org.bluez.Battery1.Percentage`.  Verified on hardware (read 3766 mV / 45 %
+   over gdbus, and a `Percentage` change arriving as a notification).
 8. ~~**Multi-bond store** and `BondLost` cleanup~~ — done (see item 3 under "Next
    implementation steps"); this was what broke pairing on 2025-11-15.
 9. ~~**HOGP binding on the host**~~ **Not an issue — my check was wrong.**
