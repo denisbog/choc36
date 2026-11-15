@@ -482,6 +482,27 @@ bluetoothctl connect <addr>          # subscribes to the input reports
 sudo evtest /dev/input/eventX        # keys should arrive here
 ```
 
+### Checking that BLE typing works (and the `by-id` trap)
+
+A BLE HID device is created by BlueZ through `uhid`, so it has **no**
+`/dev/input/by-id/…` entry (there is no USB bus or serial to build the name
+from).  Look in `/proc/bus/input/devices` instead:
+
+```sh
+grep -A6 'choc36' /proc/bus/input/devices
+# N: Name="choc36 left Keyboard"
+# S: Sysfs=/devices/virtual/misc/uhid/0005:0000:0000.000A/input/input32
+# H: Handlers=sysrq kbd event27
+sudo evtest /dev/input/event27
+```
+
+If the two nodes are missing while `bluetoothctl info <addr>` still says
+`Connected: yes` + `ServicesResolved: yes`, the usual cause is a bond mismatch
+between host and keyboard (the link dies during SMP before the HID service is
+subscribed): `bluetoothctl remove <addr>` and pair again.  `hidp` is *not*
+involved — that module is for classic HIDP (an AnnePro2 and friends); HOGP goes
+through BlueZ + `uhid`.
+
 On hardware the stack comes up, the HID service is discovered and the link now
 stays up (the first BLE image dropped right after service discovery).  The
 fixes are the spawned BLE tasks, the USBD interrupt priority, the larger L2CAP

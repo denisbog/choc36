@@ -19,7 +19,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | GATT HID service discovered by the host | **works** | BlueZ: `Connected: yes`, `UUID 00001812`, `ServicesResolved` |
 | BLE link stability | **works on hardware** | stayed connected 40+ s after `ServicesResolved`; reconnects cleanly; connection parameters accepted.  Old image dropped with `LE.Disconnected … Connection timeout` |
 | Pairing / encryption (Just Works) | **works on hardware** | `bluetoothctl pair` → `Pairing successful`, `Paired: yes`, firmware log `BLE: pairing complete, security true, bond true` + `BLE: link encrypted` |
-| HID reports over BLE | **works on hardware** | after pairing the reads and CCCD writes arrive (`read 0x0009`, `write 0x0012`, `write 0x0016`) and the kernel creates `choc36 right Keyboard` + `… Mouse` (HOGP/uhid, event29/event30) |
+| HID reports over BLE | **works on hardware** (verify with `/proc/bus/input/devices`: `choc36 left Keyboard` → `event27`; `by-id` is empty for BLE/uhid devices) | after pairing the reads and CCCD writes arrive (`read 0x0009`, `write 0x0012`, `write 0x0016`) and the kernel creates `choc36 right Keyboard` + `… Mouse` (HOGP/uhid, event29/event30) |
 | Bonds in flash | **works on hardware** | `0xE0000..0xE2000` via `sequential-storage`; after a UF2 update the log shows `restored the stored bond` and BlueZ re-encrypts with `[smp] Encrypted using bond`, no re-pairing |
 | Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
@@ -405,14 +405,21 @@ cheapest wins.
 8. **Multi-bond store** (single slot today) and `BondLost` cleanup — see item 3
    under "Next implementation steps"; this is the one that actually broke pairing
    on 2025-11-15.
-9. **HOGP binding on the host** (BLE typing still unproven): after pairing, this
-   laptop shows `ServicesResolved: yes` but creates no `/dev/input/…choc36…`
-   node, and `lsmod` shows `uhid` + `bluetooth` but **`hidp` not loaded**
-   (`CONFIG_BT_HIDP=m`, kernel 7.3.1) — the kernel's LE-HID client is what makes
-   the input device.  Next: `sudo modprobe hidp`, reconnect, check for the node;
-   if that fixes it, document it in the README troubleshooting section instead of
-   blaming BlueZ.  Only then is "typing works over BLE" a closed item, and the
-   `0x0e`/"BlueZ never binds HOGP" notes further up can be rewritten.
+9. ~~**HOGP binding on the host**~~ **Not an issue — my check was wrong.**
+   BlueZ creates the HID device itself through `uhid`
+   (`/devices/virtual/misc/uhid/0005:0000:0000.000A/input/input32`), which means:
+   * `/dev/input/by-id/…choc36…` **never** appears for a BLE HID device (no USB
+     bus/serial to build the name from), so "no node in `by-id`" proved nothing —
+     the right check is `/proc/bus/input/devices` (or
+     `/dev/input/by-path/`/`eventN`), e.g.
+     `N: Name="choc36 left Keyboard"  H: Handlers=sysrq kbd event27`.
+   * `hidp` is *classic* HIDP only and irrelevant here; the earlier "`hidp` not
+     loaded" observation was a red herring (it is loaded now, 0 users, because a
+     classic device was connected).
+   With a healthy bond the HOGP binding happens by itself: `choc36 left Keyboard`
+   (event27) + `choc36 left Mouse` (event28), and typing works.  The `0x0e` /
+   "BlueZ never binds HOGP" notes further up were the missing-encryption story,
+   already solved.
 
 ## Hardware state
 
