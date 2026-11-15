@@ -25,6 +25,8 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
 | BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; falls back to solo when the peer is absent |
 | two-stage idle sleep | **light stage works on hardware; deep stage is the verified System OFF path behind a 10 min timer** | `fw/src/power.rs` + the sleep block in `main.rs`.  2 min idle -> *light sleep*: matrix scan, LED, BLE advertisement and split-link retry park, RAM/links/USB stay, GPIOTE **PORT event** on the matrix `SENSE` lines wakes it and **the key is typed** (`light sleep over: a key press woke the half (and is typed)`, seen on hardware 2025-11-14).  10 min more -> *deep sleep*: System OFF ~1.5 uA, wake = boot (log verified earlier: `BLE: closing the link for sleep` / `idle … sleeping (System OFF)` / `woke from deep sleep …` from `GPREGRET2`) |
+| bond store (multi-peer) + `BondLost` cleanup | **works on hardware** | keyed by `Address::to_bytes`, old `()` record migrated at boot, boots log `restored 1 stored bond(s)` then `… 2 …` once the split link pairs; `BondLost` deletes RAM+flash when no new bond follows |
+| split link encryption | **works on hardware** | `ff11` is `permissions(encrypted)`; the left half pairs (Just Works, bonded) before subscribing — log `BLE: split link encrypted`, and both halves keep working with each other muted/split |
 | latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
 Current board state: **both halves run the current image and are paired.**
@@ -270,15 +272,11 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
 3. ~~**Bond persistence**~~ — done: `sequential-storage` over
    `nrf_sdc::mpsl::Flash` in the pages `0xE0000..0xE2000`, postcard-serialised
    `BondInformation`.  Survives UF2 updates (they only rewrite the application).
-   **Open (bit us on 2025-11-15):** the store is *single-slot* — one
-   `StoredBond` under the constant key `()` — so any other central that pairs
-   (phone, or the split peer once the halves pair with each other) overwrites
-   it, and the next connect from the original host dies in SMP
-   (`le-connection-abort-by-local` from the host, `ServicesResolved` never true,
-   `bluetoothctl pair` then says `AlreadyExists`).  Fix: key the `MapStorage` by
-   `BondInformation::identity` and keep several bonds; and delete the entry on
-   `GattConnectionEvent::BondLost` (only logged today) so the device re-allows
-   pairing when a host drops its side.
+   ~~Remaining nit: bond removal~~ — **done 2025-11-15**: the store is keyed by
+   the peer's identity address (one entry per peer: host, other half, phone),
+   the old single-slot record (`()`) is migrated at boot, and `BondLost` now
+   deletes the bond from RAM and flash — but only when the attempt ends without
+   a new bond, so a successful re-pair is not raced by the delete.
 4. **Battery/power**: connection-interval tuning (the 15–30 ms request above is
    the first step), `peripheral_latency` once the host accepts it, and
    (optionally) a Miryoku `Output Toggle` key — `u_out_tog`/`bt_sel_*` in the
@@ -402,9 +400,8 @@ cheapest wins.
    current is ~3.8 µA rather than ~1.5 µA.  Seeed advises *against* driving the
    pin high (with the divider open, P0.31 would sit at ~3.6 V), so this stays.
 7. **Battery Service** (`0x180F`) fed from `battery::millivolts`.
-8. **Multi-bond store** (single slot today) and `BondLost` cleanup — see item 3
-   under "Next implementation steps"; this is the one that actually broke pairing
-   on 2025-11-15.
+8. ~~**Multi-bond store** and `BondLost` cleanup~~ — done (see item 3 under "Next
+   implementation steps"); this was what broke pairing on 2025-11-15.
 9. ~~**HOGP binding on the host**~~ **Not an issue — my check was wrong.**
    BlueZ creates the HID device itself through `uhid`
    (`/devices/virtual/misc/uhid/0005:0000:0000.000A/input/input32`), which means:

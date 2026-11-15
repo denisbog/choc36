@@ -455,13 +455,25 @@ wirelessly on its own:
   link with HCI status `0x05` (authentication failure) and reports the aborted
   GATT operation as ATT `0x0e`, which is what used to look like a broken
   attribute server.
-* **Bonds are kept in flash**: two 4 KB pages at `0xE0000..0xE2000` (just below
-  the UF2 bootloader) hold one postcard-serialised `BondInformation` via
-  `sequential-storage` over `nrf_sdc::mpsl::Flash`, so a paired host reconnects
-  and re-encrypts after a power cycle *and* after a UF2 update (the bootloader
-  only rewrites the application region).  A device that lost its bond store
-  while the host kept its bond shows `Long term key request reply failed` and
-  the link drops once — unpair on the host and pair again.
+* **Bonds are kept in flash, one entry per peer**: two 4 KB pages at
+  `0xE0000..0xE2000` (just below the UF2 bootloader) hold postcard-serialised
+  `BondInformation` records in a `sequential-storage` map over
+  `nrf_sdc::mpsl::Flash`, keyed by the peer's 7-byte identity address
+  (`Address::to_bytes`).  So a paired host reconnects and re-encrypts after a
+  power cycle *and* after a UF2 update (the bootloader only rewrites the
+  application region), and the half can be bonded to a host **and** to the other
+  half at the same time (`HostResources::BONDS` = 10 in RAM).
+  * The key used to be a single `()`, i.e. one bond in total: any second central
+    that paired (a phone, or the peer half) evicted the previous bond, and the
+    next connect from that host died in SMP — the host reports
+    `le-connection-abort-by-local`, `ServicesResolved` never becomes true, and
+    `bluetoothctl pair` answers `AlreadyExists`.  Fixed; records written by the
+    old image are migrated at boot (`migrated the old single-slot bond to a
+    per-peer entry`), so no re-pairing is needed.
+  * `GattConnectionEvent::BondLost` (the peer started re-pairing, or encryption
+    with our key failed) marks the bond stale; it is deleted from RAM and flash
+    only when the attempt ends without a new bond, because a successful re-pair
+    overwrites the same entry.
 * **Security RNG**: `trouble-host` 0.8.0 seeds its security manager with a
   constant, so `vendor/trouble-host` (wired in with `[patch.crates-io]`, see
   `vendor/trouble-host/PATCHES.md`) makes `Stack::set_random_generator_seed`
@@ -536,8 +548,11 @@ Requirements and limits of this first version:
   connected to a host over BLE: it has one connection slot, which the split
   needs.  Cable-connected halves (as during development) are fine — USB HID is
   not a BLE connection.
-* The split characteristic is **not encrypted**: pairing halves with each other
-  (they can both store bonds now) is the next hardening step.
+* The split characteristic is **encrypted** (`permissions(encrypted)`, like the
+  HID one): the left half pairs with the right one on first use (Just Works,
+  bondable, stored in the same per-peer flash map) and every later link is one
+  LTK handshake.  This is somebody's keystrokes, so a plaintext stream that
+  anything in range could read or inject was not acceptable.
 * `sdc::Mem` had to grow to 16 KB for two peripheral connections plus the
   central role; a smaller buffer silently failed to boot (the panic handler
   dropped into the UF2 bootloader, which looked like a rejected image).

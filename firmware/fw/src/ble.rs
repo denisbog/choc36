@@ -137,9 +137,51 @@ const L2CAP_RXQ: u8 = 4;
 /// user to re-pair).
 const BOND_FLASH: core::ops::Range<u32> = 0xE0000..0xE2000;
 
+/// Key of the bond store: the peer's address as 7 bytes (kind + 6).
+///
+/// One entry per peer, not one entry in total: a half is bonded to its host
+/// *and* (since the split link is encrypted) to the other half, and a phone may
+/// pair as well.  A single slot let each new pairing evict the previous one,
+/// after which the next connect from the evicted host died in SMP
+/// (`le-connection-abort-by-local` on the host side) while `bluetoothctl pair`
+/// kept answering `AlreadyExists`.  `Address::to_bytes` produces exactly what
+/// `sequential-storage` already implements `Key` for, so no new key type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BondKey([u8; 7]);
+
+impl BondKey {
+    /// The key the single-slot store used: `()` serialises to zero bytes, so the
+    /// old record is read back as this.  Migrated (and deleted) at start-up.
+    const LEGACY: BondKey = BondKey([0; 7]);
+
+    fn of(identity: &Identity) -> Self {
+        BondKey(identity.addr.to_bytes())
+    }
+}
+
+impl sequential_storage::map::Key for BondKey {
+    fn serialize_into(
+        &self,
+        buffer: &mut [u8],
+    ) -> Result<usize, sequential_storage::map::SerializationError> {
+        <[u8; 7] as sequential_storage::map::Key>::serialize_into(&self.0, buffer)
+    }
+
+    fn deserialize_from(
+        buffer: &[u8],
+    ) -> Result<(Self, usize), sequential_storage::map::SerializationError> {
+        if buffer.is_empty() {
+            // A record written by the single-slot store before the change.
+            return Ok((Self::LEGACY, 0));
+        }
+        <[u8; 7] as sequential_storage::map::Key>::deserialize_from(buffer)
+            .map(|(key, len)| (Self(key), len))
+    }
+}
+
 /// Map storage over the bond pages, with no caching (the store is tiny and only
-/// touched at start-up and when a new bond appears).
-type BondStorage<'a> = MapStorage<(), Flash<'a>, Cache<Uncached, Uncached, Uncached, ()>>;
+/// touched at start-up and when a bond appears or goes away).
+type BondStorage<'a> = MapStorage<BondKey, Flash<'a>, Cache<Uncached, Uncached, Uncached, BondKey>>;
 
 /// Bond information as stored in flash (postcard-serialised).
 #[derive(Serialize, Deserialize)]
@@ -212,7 +254,11 @@ struct Server {
 #[gatt_service(uuid = "ff10")]
 struct SplitService {
     /// This half's matrix state: three bytes, bit `row * 5 + col`, little endian.
-    #[characteristic(uuid = "ff11", notify)]
+    ///
+    /// `permissions(encrypted)`: the stream is someone's keystrokes, so it is
+    /// paired (Just Works, bonded) like any real HID link instead of being
+    /// readable -- and injectable -- by anything in radio range.
+    #[characteristic(uuid = "ff11", notify, permissions(encrypted))]
     keys: [u8; 3],
 }
 
@@ -322,6 +368,9 @@ pub fn build_controller(
 /// The host stack has to outlive the spawned runner, so both live in statics.
 static RESOURCES: StaticCell<HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>> =
     StaticCell::new();
+/// The bond map is `'static` so the split-central task can drop a bond too (see
+/// `forget_bond` and the retry logic in `split_central_task`).
+static BONDS: StaticCell<Mutex<CriticalSectionRawMutex, BondStorage<'static>>> = StaticCell::new();
 static STACK: StaticCell<Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>> =
     StaticCell::new();
 
@@ -391,20 +440,85 @@ pub async fn run(
     // ---- bonds: restore from flash, and keep the store around for new ones
     let flash = Flash::take(mpsl, nvmc);
     let mut map_storage =
-        MapStorage::<(), _, _>::new(flash, MapConfig::new(BOND_FLASH), Cache::new_uncached());
+        MapStorage::<BondKey, _, _>::new(flash, MapConfig::new(BOND_FLASH), Cache::new_uncached());
     let mut data_buffer = [0u8; 128];
-    match map_storage.fetch_item(&mut data_buffer, &()).await {
-        Ok(Some(StoredBond(bond))) => {
-            match stack.add_bond_information(bond) {
-                Ok(()) => info!("BLE: restored the stored bond, the host does not need to re-pair"),
-                Err(_) => warn!("BLE: stored bond rejected"),
+    // `fetch_all_items` yields *superseded* records too (sequential-storage is an
+    // append-only log), and a stale LTK is poison: every later connection dies
+    // with a MIC failure while the host refuses to re-pair.  So keep only the
+    // newest value per key, and rewrite the store if anything was superseded or
+    // written by the old single-slot format.
+    const SLOTS: usize = 8;
+    let mut found: [Option<(BondKey, BondInformation)>; SLOTS] = [const { None }; SLOTS];
+    let mut stale = false;
+    let mut unreadable = false;
+    match map_storage.fetch_all_items(&mut data_buffer).await {
+        Ok(mut items) => loop {
+            match items.next::<StoredBond>(&mut data_buffer).await {
+                Ok(Some((key, StoredBond(bond)))) => {
+                    if key == BondKey::LEGACY {
+                        // One bond from the single-slot format: keep the value,
+                        // the store gets rewritten below.
+                        stale = true;
+                    } else if let Some(slot) = found.iter_mut().find(|s| matches!(s, Some((k, _)) if *k == key)) {
+                        // Same key twice: the older value is superseded.
+                        *slot = Some((key, bond));
+                        stale = true;
+                        continue;
+                    }
+                    if let Some(slot) = found.iter_mut().find(|s| s.is_none()) {
+                        *slot = Some((key, bond));
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    unreadable = true;
+                    break;
+                }
+            }
+        },
+        Err(_) => unreadable = true,
+    }
+
+    if unreadable {
+        warn!("BLE: bond store unreadable, starting without bonds (re-pair once)");
+    } else {
+        let count = found.iter().flatten().count();
+        if stale {
+            // Start from a clean pair of pages: it removes the legacy record, the
+            // superseded ones, and any tombstone that could resurrect a deleted
+            // bond on the next boot.
+            info!("BLE: compacting the bond store ({} bond(s))", count);
+            if map_storage.erase_all().await.is_ok() {
+                for (key, bond) in found.iter().flatten() {
+                    if map_storage
+                        .store_item(&mut data_buffer, key, &StoredBond(bond.clone()))
+                        .await
+                        .is_err()
+                    {
+                        warn!("BLE: could not rewrite a bond");
+                    }
+                }
+            } else {
+                warn!("BLE: could not clear the bond store");
             }
         }
-        Ok(None) => info!("BLE: no stored bond"),
-        Err(_) => warn!("BLE: bond store unreadable"),
+        let mut restored = 0u8;
+        for (_, bond) in found.iter().flatten() {
+            match stack.add_bond_information(bond.clone()) {
+                Ok(()) => restored = restored.saturating_add(1),
+                // `HostResources::BONDS` (10) caps what the stack holds.
+                Err(_) => warn!("BLE: more stored bonds than the stack can hold"),
+            }
+        }
+        if restored == 0 {
+            info!("BLE: no stored bond");
+        } else {
+            info!("BLE: restored {} stored bond(s), no re-pairing needed", restored);
+        }
     }
-    // The bond store is shared: up to two centrals can be connected at once.
-    let storage: Mutex<CriticalSectionRawMutex, BondStorage<'static>> = Mutex::new(map_storage);
+
+    let storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>> =
+        BONDS.init(Mutex::new(map_storage));
 
     let mut peripheral = stack.peripheral();
     let server = unwrap!(Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
@@ -416,7 +530,7 @@ pub async fn run(
     // typing for both (Miryoku's cross-hand layers need a common engine).
     let peer_address = address_of(other_side(side));
     if side == SPLIT_CENTRAL {
-        if let Ok(task) = split_central_task(stack, peer_address) {
+        if let Ok(task) = split_central_task(stack, peer_address, storage) {
             spawner.spawn(task);
         } else {
             warn!("BLE: split central task already spawned");
@@ -468,7 +582,7 @@ pub async fn run(
             warn!("BLE: connection parameter task busy");
         }
 
-        serve(&server, &conn, stack, &storage, reports).await;
+        serve(&server, &conn, stack, storage, reports).await;
 
         MUTED.store(false, Ordering::Release);
         SPLIT_UP.store(false, Ordering::Release);
@@ -497,7 +611,7 @@ async fn serve(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
-    storage: &Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
     reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
 ) {
     let gatt = gatt_events(server, conn, stack, storage);
@@ -576,17 +690,59 @@ async fn advertise<'values, 'server, C: Controller>(
     Ok(conn)
 }
 
+/// Forget a bond the peer no longer has: RAM first (no `await` in between, so
+/// the security manager cannot be mid-pairing), then the flash entry.
+async fn forget_bond(
+    addr: Address,
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    let identity = Identity {
+        addr,
+        irk: None,
+    };
+    if stack.remove_bond_information(identity).is_err() {
+        warn!("BLE: could not drop the bond from the security manager");
+    }
+    let key = BondKey::of(&identity);
+    let mut data_buffer = [0u8; 128];
+    let mut store = storage.lock().await;
+    match store.remove_item(&mut data_buffer, &key).await {
+        Ok(()) => info!("BLE: dropped the stale bond from flash"),
+        Err(_) => warn!("BLE: could not delete the bond from flash"),
+    }
+}
+
 /// Answer GATT requests until the central goes away.
 async fn gatt_events(
     _server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
-    storage: &Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
 ) {
+    // Set by `BondLost`, resolved by the pairing outcome or the disconnect: see
+    // the comment there.
+    let mut stale_bond: Option<Identity> = None;
+    // Identity is fixed for the life of the connection; keep it because
+    // `peer_identity()` is not meaningful after a disconnect.
+    let peer = conn.raw().peer_identity().addr;
     loop {
         match conn.next().await {
             GattConnectionEvent::Disconnected { reason } => {
-                info!("BLE: link down, HCI status 0x{:02x}", reason.into_inner());
+                let status = reason.into_inner();
+                info!("BLE: link down, HCI status 0x{:02x}", status);
+                if let Some(identity) = stale_bond.take() {
+                    forget_bond(identity.addr, stack, storage).await;
+                }
+                // 0x3d = "Connection terminated due to MIC failure": the two
+                // sides hold different keys.  Ours is useless and keeping it
+                // makes every reconnect fail the same way (a MIC failure kills
+                // the link before SMP can report anything), so drop it and let
+                // the next connect pair afresh.
+                if status == 0x3d {
+                    warn!("BLE: MIC failure, dropping the stored bond for the peer");
+                    forget_bond(peer, stack, storage).await;
+                }
                 return;
             }
             GattConnectionEvent::PairingComplete { security_level, bond } => {
@@ -596,16 +752,26 @@ async fn gatt_events(
                     bond.is_some()
                 );
                 if let Some(bond) = bond {
+                    let identity = bond.identity;
+                    let key = BondKey::of(&identity);
                     let mut data_buffer = [0u8; 128];
                     let mut store = storage.lock().await;
-                    match store.store_item(&mut data_buffer, &(), &StoredBond(bond)).await {
+                    match store.store_item(&mut data_buffer, &key, &StoredBond(bond)).await {
                         Ok(()) => info!("BLE: bond stored in flash"),
                         Err(_) => warn!("BLE: could not store the bond"),
+                    }
+                    // The pairing replaced the entry a `BondLost` was worrying
+                    // about -- nothing stale left.
+                    if stale_bond == Some(identity) {
+                        stale_bond = None;
                     }
                 }
             }
             GattConnectionEvent::PairingFailed(err) => {
                 warn!("BLE: pairing failed: {}", defmt::Debug2Format(&err));
+                if let Some(identity) = stale_bond.take() {
+                    forget_bond(identity.addr, stack, storage).await;
+                }
             }
             GattConnectionEvent::Encrypted { .. } => info!("BLE: link encrypted"),
             // The serving half asks for a HID-friendly connection interval; the
@@ -618,7 +784,13 @@ async fn gatt_events(
                 }
             }
             GattConnectionEvent::BondLost => {
-                warn!("BLE: the central dropped its bond, it has to pair again")
+                // Either the peer just started (re)pairing, or encryption with
+                // the key we had failed.  Whether our copy is really dead is
+                // only known when the attempt ends -- a successful re-pair
+                // overwrites the same entry -- so it is deleted on the outcome,
+                // not here (which would race the store).
+                stale_bond = Some(conn.raw().peer_identity());
+                warn!("BLE: the peer dropped its bond, re-pairing");
             }
             GattConnectionEvent::ConnectionParamsUpdated { .. } => {
                 info!("BLE: central applied new connection parameters");
@@ -781,8 +953,14 @@ async fn split_serve(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultP
 async fn split_central_task(
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     peer: Address,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
 ) {
     let mut reported_down = false;
+    // Consecutive links that came up but never got encrypted.  A mismatched bond
+    // kills the link with a MIC failure before SMP can report anything, so the
+    // dead bond is thrown away after the second try and the next attempt pairs
+    // afresh -- otherwise the halves loop on the same failure for ever.
+    let mut unencrypted = 0u8;
     loop {
         // No point scanning for the peer half while light-sleeping: an 8 s
         // filtered scan every 3 s would be the largest current draw left.
@@ -811,10 +989,20 @@ async fn split_central_task(
         match central.connect(&config).await {
             Ok(conn) => {
                 reported_down = false;
-                info!("BLE: split peer link up");
-                split_client(stack, &conn).await;
+                if encrypt_split_link(&conn).await {
+                    unencrypted = 0;
+                    info!("BLE: split peer link up");
+                    split_client(stack, &conn).await;
+                    info!("BLE: split link down");
+                } else {
+                    unencrypted = unencrypted.saturating_add(1);
+                    if unencrypted >= 2 {
+                        info!("BLE: the split link keeps failing to encrypt, forgetting the peer bond");
+                        forget_bond(peer, stack, storage).await;
+                        unencrypted = 0;
+                    }
+                }
                 conn.disconnect();
-                info!("BLE: split link down");
             }
             Err(_) => {
                 // The other half is off, busy or out of range: stay solo.  Say so
@@ -835,12 +1023,46 @@ async fn split_central_task(
     }
 }
 
+/// Pair with (or re-encrypt against) the other half before using the split
+/// characteristic.  Returns false when the link never got encrypted.
+///
+/// The peripheral side is bondable for every connection (see `run`), so this is
+/// a plain Just Works pairing the first time and an LTK handshake afterwards.
+/// Polling `security_level()` is enough: the host runner task drives SMP, so
+/// nothing here has to pump connection events.
+async fn encrypt_split_link(conn: &Connection<'_, DefaultPacketPool>) -> bool {
+    if conn.security_level().map(|l| l.encrypted()).unwrap_or(false) {
+        return true;
+    }
+    if conn.set_bondable(true).is_err() {
+        warn!("BLE: split link: could not set bondable");
+    }
+    // Give the other half a moment to mark the connection bondable (it does so
+    // right after accepting), then ask for security.
+    Timer::after_millis(100).await;
+    if conn.request_security().is_err() {
+        warn!("BLE: split link: could not request security");
+    }
+    for _ in 0..100 {
+        if conn.security_level().map(|l| l.encrypted()).unwrap_or(false) {
+            info!("BLE: split link encrypted");
+            return true;
+        }
+        Timer::after_millis(50).await;
+    }
+    warn!("BLE: split link not encrypted after 5 s, staying solo");
+    false
+}
+
 /// Subscribe to the peer's split characteristic and pump its key state into
 /// `PEER_KEYS` until the link goes away.
 async fn split_client(
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     conn: &Connection<'_, DefaultPacketPool>,
 ) {
+    // The caller has already encrypted the link (`encrypt_split_link`): the
+    // split characteristic is `permissions(encrypted)`, so a read or subscribe
+    // on a cleartext link would be refused.
     let client = match GattClient::<_, DefaultPacketPool, 4>::new(stack, conn).await {
         Ok(client) => client,
         Err(_) => {
