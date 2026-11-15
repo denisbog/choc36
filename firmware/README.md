@@ -193,6 +193,23 @@ Worth knowing when reading the LED:
   a cell, or make `battery::Monitor` ignore the divider while USB powers the
   board.
 
+### Which half is which (mirrored typing)
+
+The two halves are the same PCB and the same firmware source; the only difference
+is `--features right`, which flips the **solo** mapping (and the USB product
+name).  If typing comes out **mirrored** — the right hand's keys produce the left
+hand's characters — the two images are on the wrong halves.  The physical right
+half must run `dist/choc36-right-ble.uf2`.  To fix it without guessing, flash one
+half with the *other* image (the name in `lsusb`/`/dev/serial/by-id` belongs to
+the **firmware**, not to the board, so it swaps with it):
+
+```sh
+./tools/flash.sh left  dist/choc36-right-ble.uf2 --no-build   # the half whose USB name says "left"
+./tools/flash.sh right dist/choc36-left-ble.uf2  --no-build   # the half whose USB name says "right"
+```
+
+Everything else — matrix, diodes, link, sleep — is identical on both.
+
 ## Battery monitoring and cutoff
 
 `fw/src/battery.rs` samples the cell every 30 s (every 2 s for the first three
