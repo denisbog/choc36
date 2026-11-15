@@ -292,6 +292,12 @@ characteristics directly); until then, verify on a phone/tablet/macOS.
    ~~BLE Battery Service~~ **done** (see item 7): read `0xFF21` (millivolts) or
    `org.bluez.Battery1.Percentage` over BLE, which is how the *resting* cell
    voltage is checked now.
+   **VBUS is now detected** (`main::vbus_present`, polling
+   `POWER.USBREGSTATUS.VBUSDETECT`): the driver is still handed a
+   `SoftwareVbusDetect` with VBUS hardcoded present, so `CONFIGURED` can stay true
+   after the cable is pulled — the register read is what the LED and the report
+   routing use.  Before that, a half on battery kept its red LED lit (mA) and
+   routed reports at a host that was gone.
    **Two-stage idle sleep** (`fw/src/power.rs`, see `README.md` § "Idle
    sleep"): two minutes without a key change on either half -> light sleep
    (scan/LED/advertisement/split retry parked, GPIOTE-port-event wake, the key

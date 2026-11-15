@@ -355,6 +355,8 @@ async fn main(_spawner: Spawner) {
         };
         let mut stable = [[false; COLS]; ROWS];
         let mut count = [[0u8; COLS]; ROWS];
+        // Last `usb` state, to log VBUS coming and going (see the link block).
+        let mut usb_seen: Option<bool> = None;
         let start = Instant::now();
         // When the last key (own or the split peer's) changed state; the idle
         // sleep timer starts here, so a fresh boot has the full two minutes.
@@ -434,8 +436,22 @@ async fn main(_spawner: Spawner) {
 
             // Link state drives both the LED and report routing below.
             // Bluetooth wins while a central is connected (wireless first, the
-            // half is meant to run on battery); USB is the fallback.
-            let usb = CONFIGURED.load(Ordering::Relaxed);
+            // half is meant to run on battery); USB is the fallback -- and USB
+            // needs VBUS, not just a configured device, or a half on battery
+            // would keep its LED lit (mA, against a ~1.5 uA sleep budget) and
+            // route reports at a host that is not plugged in any more.
+            let vbus = vbus_present();
+            let usb = CONFIGURED.load(Ordering::Relaxed) && vbus;
+            if Some(usb) != usb_seen {
+                usb_seen = Some(usb);
+                if usb {
+                    info!("USB: VBUS present and configured, wired host");
+                } else if vbus {
+                    info!("USB: VBUS present, host has not configured the device");
+                } else {
+                    info!("USB: no VBUS, running on the battery");
+                }
+            }
             #[cfg(feature = "ble")]
             let ble_up = ble::CONNECTED.load(Ordering::Relaxed);
             #[cfg(not(feature = "ble"))]
@@ -643,6 +659,17 @@ async fn main(_spawner: Spawner) {
     embassy_futures::join::join5(usb_fut, writer_fut, keyboard_fut, ble_fut, aux_fut).await;
     #[cfg(not(feature = "ble"))]
     embassy_futures::join::join4(usb_fut, writer_fut, keyboard_fut, aux_fut).await;
+}
+
+/// Is VBUS present?
+///
+/// The firmware hands the USB driver a `SoftwareVbusDetect` with VBUS hardcoded
+/// present (see `main`), because the hardware detector wants the `POWER_CLOCK`
+/// interrupt, which MPSL owns — so `CONFIGURED` stays true after the cable is
+/// pulled and cannot be used as "a host is there".  The regulator's status
+/// register still knows the truth, needs no interrupt, and costs one read.
+fn vbus_present() -> bool {
+    pac::POWER.usbregstatus().read().vbusdetect()
 }
 
 /// One full matrix pass; `out[row][col]` is true when the key is pressed.

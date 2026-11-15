@@ -163,7 +163,7 @@ battery warnings deliberately override the link indication:
 
 | LED | meaning | cause |
 |---|---|---|
-| **steady on** | USB configured — typing works | the host enumerated the device (`CONFIGURED`) |
+| **steady on** | USB configured **and VBUS present** — typing works | the host enumerated the device (`CONFIGURED`) and `POWER.USBREGSTATUS.VBUSDETECT` says the cable is in |
 | **dark** | nothing to show: no USB host, no BLE central connected, and the 30 s advertising blink is over — or the firmware never got past clock/`embassy_nrf::init` on a USB-only build | normal on battery; on a USB-only build a permanently dark LED after flashing means a boot problem (`set-vtor`, or an image not linked at `0x27000`) |
 | **blinking, 2 Hz** | BLE build, no central connected: advertising and waiting for a host.  It stops after `BLE_STATUS_BLINK_MS` = 30 s so a wireless half does not burn power on a status light | `now_ms < 30_000` and neither USB nor a BLE link |
 | **one short flash every 5 s** | **battery low**: the cell read ≤ `WARN_MV` (3600 mV).  Keep typing, charge or replace the cell | `battery::State::Low` |
@@ -183,6 +183,14 @@ Worth knowing when reading the LED:
   [Idle sleep](#idle-sleep-light-2-min-then-deep-10-min)).
 * **USB wins over the link state** for a healthy battery: steady on.  Only a
   battery warning outranks it.
+* **"USB configured" alone is not enough**: the firmware lies to the embassy USB
+  driver (`SoftwareVbusDetect`, because the hardware detector wants the
+  `POWER_CLOCK` interrupt that MPSL owns), so `CONFIGURED` stays true after the
+  cable is pulled.  `POWER.USBREGSTATUS.VBUSDETECT` is polled for the truth, and
+  the LED/routing follow *that* — a half on battery goes dark instead of burning
+  mA on a red LED, and stops routing reports at a host that is no longer there.
+  The log says `USB: no VBUS, running on the battery` / `USB: VBUS present and
+  configured, wired host` when it changes.
 * **A connected central makes the LED dark** in the BLE build, and a half that is
   muted because the *other* half is typing looks the same as an idle one — the
   LED says nothing about the split link.  Check that from the host side instead:
