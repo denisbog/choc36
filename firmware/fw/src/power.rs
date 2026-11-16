@@ -37,7 +37,7 @@ use embassy_futures::select::{select, Either};
 use embassy_nrf::pac;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 // The `#[cortex_m_rt::interrupt]` macro resolves the handler name against this.
 use pac::interrupt;
 
@@ -161,6 +161,7 @@ pub async fn light_sleep() -> LightExit {
     );
     LIGHT_SLEEPING.store(true, Ordering::Release);
 
+    let entered = Instant::now();
     arm_key_wakeup();
     // A key that went down while the pins were being re-armed has already
     // latched the port event: do not throw that away.
@@ -180,7 +181,8 @@ pub async fn light_sleep() -> LightExit {
 
     // A key pressed between the last scan and the arming above cannot raise an
     // edge any more: check the columns before waiting for one.
-    let exit = if pressed_early || any_column_low() {
+    let low_at_entry = columns_low_mask();
+    let exit = if pressed_early || low_at_entry != 0 {
         LightExit::Key
     } else {
         match select(
@@ -193,6 +195,10 @@ pub async fn light_sleep() -> LightExit {
             Either::Second(()) => LightExit::Timeout,
         }
     };
+    // Still armed here (the columns are pulled up), so this is the real state
+    // of the matrix at the moment the sleep ended -- `restore_matrix` below
+    // drives every column low again.
+    let low_at_exit = columns_low_mask();
 
     pac::GPIOTE.intenclr(0).write(|w| w.set_port(true));
     cortex_m::peripheral::NVIC::unpend(embassy_nrf::interrupt::GPIOTE);
@@ -201,7 +207,13 @@ pub async fn light_sleep() -> LightExit {
     LIGHT_SLEEPING.store(false, Ordering::Release);
 
     match exit {
-        LightExit::Key => info!("light sleep over: a key press woke the half (and is typed)"),
+        LightExit::Key => info!(
+            "light sleep over after {} ms: a key press woke the half (and is typed) [early event: {}, low at entry: {}, low at wake: {}]",
+            entered.elapsed().as_millis(),
+            pressed_early,
+            low_at_entry,
+            low_at_exit
+        ),
         LightExit::Timeout => info!(
             "light sleep over: {} s without a key, powering down",
             DEEP_SLEEP_AFTER_MS / 1000
@@ -210,10 +222,17 @@ pub async fn light_sleep() -> LightExit {
     exit
 }
 
-/// Any matrix column pulled low, i.e. a key is down (see [`arm_key_wakeup`]).
-fn any_column_low() -> bool {
+/// Bit mask of the matrix columns reading low right now, i.e. the keys that are
+/// down under the passive arming (see [`arm_key_wakeup`]); bit 0 is `COL0`.
+fn columns_low_mask() -> u8 {
     let inp = pac::P0.in_().read();
-    COL_PINS_P0.iter().any(|pin| !inp.pin(*pin))
+    let mut mask = 0u8;
+    for (n, pin) in COL_PINS_P0.iter().enumerate() {
+        if !inp.pin(*pin) {
+            mask |= 1 << n;
+        }
+    }
+    mask
 }
 
 /// Hand the matrix pins back to `main`'s scan loop: columns driven low, rows
@@ -309,13 +328,22 @@ const ROW_PINS_P1: [usize; 4] = [12, 13, 14, 15];
 pub fn arm_key_wakeup() {
     use pac::gpio::vals::{Dir, Drive, Input as InBuf, Pull, Sense};
 
+    // Two passes over the columns: first make them pulled-up inputs with SENSE
+    // *off*, let the line charge, and only then arm SENSE=LOW.
+    //
+    // The scan leaves every column driven low, so enabling SENSE in the same
+    // write as the pull-up latches a PORT event on the still-low pin.  In light
+    // sleep that looked exactly like a held key -- `pressed_early` was true on
+    // every entry, the stage ended within microseconds, `last_key_ms` was reset
+    // and the deep-sleep timer never ran: the log showed `light sleep: ...`
+    // immediately followed by `light sleep over: a key press woke the half`.
     for pin in COL_PINS_P0 {
         pac::P0.pin_cnf(pin).write(|w| {
             w.set_dir(Dir::Input);
             w.set_input(InBuf::Connect);
             w.set_pull(Pull::Pullup);
             w.set_drive(Drive::S0s1);
-            w.set_sense(Sense::Low);
+            w.set_sense(Sense::Disabled);
         });
     }
     for pin in ROW_PINS_P1 {
@@ -326,6 +354,21 @@ pub fn arm_key_wakeup() {
             w.set_pull(Pull::Disabled);
             w.set_drive(Drive::S0s1);
             w.set_sense(Sense::Disabled);
+        });
+    }
+    // 13 k into the matrix wiring settles in well under a microsecond; 100 us
+    // is far more than enough and costs nothing next to the boot that follows a
+    // System OFF wake.
+    cortex_m::asm::delay(6_400); // ~100 us at 64 MHz
+    // Whatever latched while the pins were changing is not a key press.
+    pac::GPIOTE.events_port(0).write_value(0);
+    for pin in COL_PINS_P0 {
+        pac::P0.pin_cnf(pin).write(|w| {
+            w.set_dir(Dir::Input);
+            w.set_input(InBuf::Connect);
+            w.set_pull(Pull::Pullup);
+            w.set_drive(Drive::S0s1);
+            w.set_sense(Sense::Low);
         });
     }
 }
