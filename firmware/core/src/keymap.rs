@@ -16,17 +16,6 @@ pub enum Side {
     Right = 1,
 }
 
-/// How the engine maps keys to functions.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
-    /// Both halves are present and talk to each other: faithful Miryoku, where
-    /// a thumb on one hand changes the *other* hand's keys.
-    Split,
-    /// A single half on its own: each layer is rendered on this half's keys
-    /// (see [`Layer::solo_view`]) and the thumbs select the layers directly.
-    Solo(Side),
-}
-
 /// The Miryoku layers implemented by this firmware.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layer {
@@ -63,27 +52,6 @@ impl Layer {
             (Layer::Fun, Side::Right) => &tables::FUN_RIGHT,
         }
     }
-
-    /// True for the layers a single half reaches through a thumb.
-    pub fn is_thumb_layer(self) -> bool {
-        matches!(
-            self,
-            Layer::Nav | Layer::Mouse | Layer::Media | Layer::Num | Layer::Sym | Layer::Fun
-        )
-    }
-
-    /// Which hand's table a *single half* shows for this layer.
-    ///
-    /// Miryoku only gives the useful keys of `Nav`/`Mouse`/`Media` to the right
-    /// hand and of `Num`/`Sym`/`Fun` to the left, so a lone half renders every
-    /// layer with the hand that carries its functions.
-    pub fn solo_view(self, own: Side) -> Side {
-        match self {
-            Layer::Base | Layer::Button => own,
-            Layer::Nav | Layer::Mouse | Layer::Media => Side::Right,
-            Layer::Num | Layer::Sym | Layer::Fun => Side::Left,
-        }
-    }
 }
 
 /// Thumb keys, in matrix column order (2 = outermost, 4 = innermost).
@@ -95,24 +63,6 @@ pub const THUMB_TAP: [[u8; 3]; 2] = [
     [0x29, 0x2C, 0x2B], // left
     [0x4C, 0x2A, 0x28], // right
 ];
-
-/// Layer held by each thumb key (outer -> inner) in **solo** mode.
-///
-/// This is the one deliberate deviation from Miryoku: a single half has to
-/// reach every layer with its own keys, so the thumb assignments of both hands
-/// are merged.  In split mode the thumb actions come from the layer tables and
-/// are exactly Miryoku's.
-///
-/// Only the thumb that *holds* the current layer keeps this selector role; the
-/// other two show the active layer's own thumb key (see
-/// [`Engine::action_for`](crate::engine::Engine)), so `Num` really is a numpad
-/// (`0` and `.` come out of the thumbs, as in Miryoku) instead of being hidden
-/// behind the layer selectors.
-pub const THUMB_LAYER: [Layer; 3] = [Layer::Sym, Layer::Nav, Layer::Num];
-
-/// Layer held by each thumb key while the `Button` layer is held (solo mode),
-/// which reaches the remaining Miryoku layers.
-pub const THUMB_LAYER_BUTTON: [Layer; 3] = [Layer::Mouse, Layer::Media, Layer::Fun];
 
 /// True for the three thumb positions in the matrix.
 pub const fn is_thumb(row: usize, col: usize) -> bool {

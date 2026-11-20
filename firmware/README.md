@@ -290,7 +290,7 @@ Worth knowing when reading the LED:
 ### Which half is which (mirrored typing)
 
 The two halves are the same PCB and the same firmware source; the only difference
-is `--features right`, which flips the **solo** mapping (and the USB product
+is `--features right`, which selects the right hand's tables (and the USB product
 name).  If typing comes out **mirrored** — the right hand's keys produce the left
 hand's characters — the two images are on the wrong halves.  The physical right
 half must run `dist/choc36-right-ble.uf2`.  To fix it without guessing, flash one
@@ -465,34 +465,41 @@ UNDO SDEL C+INS S+INS REDO     F12 F7 F8 F9 PSCRN            ·    ·    ·    �
 ·    →W   ↑W   ↓W   ←W         F10 F1 F2 F3 PAUSE           ·    ·    ·    ·    ·
 ```
 
-### Two engine modes: solo and split
+### One mapping: faithful Miryoku
 
-`miryoku_core` has both mappings, selected at runtime (`keymap::Mode`):
-
-| mode | mapping | when |
-|---|---|---|
-| `Mode::Solo(side)` | a half renders every layer with the hand that carries its functions, and its thumbs select `Sym`/`Nav`/`Num` (`+ Mouse`/`Media`/`Fun` with `Button` held) | one half on its own over USB |
-| `Mode::Split` | faithful Miryoku: each hand shows its own layer content and the thumbs are Miryoku's own (`Media`/`Nav`/`Mouse` left, `Fun`/`Num`/`Sym` right), so a thumb on one hand changes the *other* hand's keys | both halves linked |
+`miryoku_core` implements Miryoku as upstream defines it -- two hands, each with
+its own layer content, and a **thumb on one hand activating a layer for the other
+hand**.  The layer data is generated from Miryoku's own
+`MIRYOKU_ALTERNATIVES_*` macros (`tools/gen_tables.py`), and so is the thumb row:
+`U_LT(U_MEDIA, ESC)` / `U_LT(U_NAV, SPACE)` / `U_LT(U_MOUSE, TAB)` on the left,
+`U_LT(U_SYM, RET)` / `U_LT(U_NUM, BSPC)` / `U_LT(U_FUN, DEL)` on the right.
 
 ```rust
-let mut engine = Engine::new(Mode::Solo(Side::Left));
+let mut engine = Engine::new();
 engine.key(now_ms, Side::Left, row, col, pressed); // events are per hand
-engine.release_hand(Side::Right);                 // peer vanished
-engine.set_mode(Mode::Split);                     // peer connected
+engine.release_hand(Side::Right);                 // peer vanished: drop its keys
 ```
 
-`cargo test` covers both modes (23 tests): Colemak-DH per hand, tap vs. hold,
-fast-roll safety, every thumb layer, `Button`, mouse, bootloader key, and in
-split mode cross-hand home-row mods (`Ctrl` on the left + a key on the right),
-per-hand layer content and peer-loss safety.
+There is deliberately **no single-half mapping**.  A half whose peer is missing
+(the other half flat, switched off, or being reflashed) keeps its own keys --
+letters, home-row mods, the `Button` layer and `BOOT` -- but loses the layer
+content that lives on the other hand: no digits, no symbols, no arrows until the
+link is back.  That is the honest consequence of Miryoku's cross-hand design; the
+LED/log says `split link down: this half keeps only its own keys`.
+
+`cargo test` covers the mapping (18 tests): Colemak-DH per hand, tap vs. hold,
+fast-roll safety, cross-hand home-row mods (`Ctrl` on the left + a key on the
+right), each thumb layer landing on the *other* hand, `Button`, mouse, media,
+bootloader key and peer-loss safety.  `cargo run -p miryoku-core --example
+split_map` prints the whole map.
 
 ### Thumbs
 
-| thumb | tap (left / right) | hold |
+| thumb | tap (left / right) | hold (left / right) |
 |---|---|---|
-| outer (matrix col 2) | `Esc` / `Del` | **Sym**, or **Mouse** with Button held |
-| middle (matrix col 3) | `Spc` / `Bksp` | **Nav**, or **Media** with Button held |
-| inner (matrix col 4) | `Tab` / `Enter` | **Num**, or **Fun** with Button held |
+| outer (matrix col 2) | `Esc` / `Del` | **Media** / **Fun** |
+| middle (matrix col 3) | `Spc` / `Bksp` | **Nav** / **Num** |
+| inner (matrix col 4) | `Tab` / `Enter` | **Mouse** / **Sym** |
 
 A hold becomes active as soon as another key is pressed, or after 200 ms
 (`TAPPING_TERM_MS`); a shorter press emits the tap key.  Home-row mods become
@@ -677,13 +684,16 @@ see `fw/src/ble.rs`):
 
 * The **left** half is the split **central**: it connects to the right half's
   fixed address, subscribes to its matrix state and feeds it into its own engine
-  as `Side::Right` in `Mode::Split`.  It is therefore the half that types, for
-  both halves.
+  as `Side::Right`.  It is therefore the half that types, for both halves.
 * The **right** half serves the characteristic: every change of its 18-bit matrix
   is notified to the peer.  While a peer is subscribed it is **muted** — no USB
   and no BLE HID output — so nothing is typed twice.
-* Link down (peer off, out of range, already connected to a host) ⇒ both halves
-  fall back to `Mode::Solo` as before, so a single half still works on its own.
+* Link down (peer off, out of range, already connected to a host) ⇒ each half
+  keeps its own keys and releases whatever the peer was holding.  The layout is
+  Miryoku, so "its own keys" means letters, mods, `Button` and `BOOT` — the layer
+  content on the missing hand (digits, symbols, arrows) is unavailable until the
+  link is back.  The log says `split link down: this half keeps only its own
+  keys`.
 
 Requirements and limits of this first version:
 

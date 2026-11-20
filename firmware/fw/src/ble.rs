@@ -53,7 +53,9 @@ pub static CONNECTED: AtomicBool = AtomicBool::new(false);
 // * The **right** half serves the split characteristic and, while a peer is
 //   subscribed, suppresses its own HID output (both links) so nothing is typed
 //   twice.
-// * When the link is down both halves fall back to `Mode::Solo`.
+// * When the link is down each half keeps its own keys (the mapping never
+//   changes: it is Miryoku's, so the missing hand's layer content is simply not
+//   there).
 
 pub const SPLIT_SERVICE: Uuid = Uuid::new_short(0xFF10);
 pub const SPLIT_KEYS: Uuid = Uuid::new_short(0xFF11);
@@ -1103,11 +1105,11 @@ async fn split_central_task(
                 conn.disconnect();
             }
             Err(_) => {
-                // The other half is off, busy or out of range: stay solo.  Say so
+                // The other half is off, busy or out of range: nothing to link to.
                 // once per outage instead of every retry.
                 if !reported_down {
                     reported_down = true;
-                    info!("BLE: split peer not reachable, running solo");
+                    info!("BLE: split peer not reachable, this half is on its own");
                 }
             }
         }
@@ -1148,7 +1150,7 @@ async fn encrypt_split_link(conn: &Connection<'_, DefaultPacketPool>) -> bool {
         }
         Timer::after_millis(50).await;
     }
-    warn!("BLE: split link not encrypted after 5 s, staying solo");
+    warn!("BLE: split link not encrypted after 5 s, this half stays on its own");
     false
 }
 

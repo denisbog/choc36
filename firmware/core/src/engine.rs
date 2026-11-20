@@ -16,7 +16,7 @@
 //!   behaviour.
 
 use crate::action::{Action, MouseAction};
-use crate::keymap::{self, Layer, Mode, Side, COLS, NKEYS};
+use crate::keymap::{self, Layer, Side, COLS, NKEYS};
 use crate::report::{ConsumerReport, KeyboardReport, MouseReport, Report};
 
 /// How long a dual-function key must be held to become a hold, in ms.
@@ -61,7 +61,6 @@ enum KeyState {
 const SLOTS: usize = 2 * NKEYS;
 
 pub struct Engine {
-    mode: Mode,
     keys: [KeyState; SLOTS],
     layers: [Layer; LAYER_STACK],
     depth: usize,
@@ -88,12 +87,17 @@ pub struct Engine {
     boot: Option<Side>,
 }
 
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Engine {
-    pub fn new(mode: Mode) -> Self {
+    pub fn new() -> Self {
         let mut layers = [Layer::Base; LAYER_STACK];
         layers[0] = Layer::Base;
         Self {
-            mode,
             keys: [KeyState::Idle; SLOTS],
             layers,
             depth: 1,
@@ -128,17 +132,6 @@ impl Engine {
         self.action_for(slot(hand, row, col))
     }
 
-    pub fn mode(&self) -> Mode {
-        self.mode
-    }
-
-    /// Switch between faithful Miryoku (both halves linked) and the single-half
-    /// mapping.  Keys that are held keep their function; new presses use the
-    /// new mode.
-    pub fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
-    }
-
     /// Layer currently on top of the stack.
     pub fn layer(&self) -> Layer {
         self.layers[self.depth - 1]
@@ -166,11 +159,11 @@ impl Engine {
 
     /// Which **half** asked for the bootloader, if any; clears the flag.
     ///
-    /// It has to say *which* half: in split mode the peer's matrix is fed into
-    /// this same engine (that is the point -- a thumb on one hand changes the
-    /// other hand's keys), so a `BOOT` key pressed on the other half would
-    /// otherwise boot this one, leaving the half that was pressed untouched and
-    /// the one that was not sitting in DFU.
+    /// It has to say *which* half: the peer's matrix is fed into this same
+    /// engine (that is the point -- a thumb on one hand changes the other hand's
+    /// keys), so a `BOOT` key pressed on the other half would otherwise boot
+    /// this one, leaving the half that was pressed untouched and the one that
+    /// was not sitting in DFU.
     pub fn take_boot(&mut self) -> Option<Side> {
         self.boot.take()
     }
@@ -201,7 +194,7 @@ impl Engine {
     }
 
     /// Release everything one half is holding, without emitting its tap
-    /// functions.  Used when a split peer disappears, and when switching mode.
+    /// functions.  Used when the split peer disappears.
     pub fn release_hand(&mut self, hand: Side) {
         for idx in 0..NKEYS {
             let idx = hand as usize * NKEYS + idx;
@@ -313,10 +306,6 @@ impl Engine {
         let KeyState::Pending { hold, .. } = self.keys[idx] else {
             return;
         };
-        let hold = match hold {
-            Hold::Layer(nominal) => Hold::Layer(self.effective_layer(idx, nominal)),
-            other => other,
-        };
         self.keys[idx] = KeyState::Held(hold);
         match hold {
             Hold::Mod(m) => {
@@ -337,59 +326,15 @@ impl Engine {
         }
     }
 
-    /// Solo mode: the `Button` layer turns the thumb keys into layer selectors
-    /// for the remaining Miryoku layers.
-    fn effective_layer(&self, idx: usize, nominal: Layer) -> Layer {
-        let (_, hand, row, col) = split(idx);
-        if keymap::is_thumb(row, col) && self.has_layer(Layer::Button) {
-            let _ = hand;
-            keymap::THUMB_LAYER_BUTTON[keymap::thumb_index(col)]
-        } else {
-            nominal
-        }
-    }
-
     fn action_for(&self, idx: usize) -> Action {
         let (_, hand, row, col) = split(idx);
-        let layer = self.layer();
-        let thumb = keymap::is_thumb(row, col);
-        match self.mode {
-            Mode::Split => {
-                let table = layer.hand_table(hand);
-                if thumb {
-                    table.thumbs[keymap::thumb_index(col)]
-                } else if row < 3 {
-                    table.keys[row][col]
-                } else {
-                    Action::None // row 3 columns 0 and 1 are not wired
-                }
-            }
-            Mode::Solo(own) => {
-                if thumb {
-                    let i = keymap::thumb_index(col);
-                    // The thumb that holds the current layer keeps selecting it
-                    // (and its release tap).  The other two are free and show
-                    // the active layer's own Miryoku thumb key -- that is what
-                    // makes `Num` a numpad (`0`, `.`) and `Mouse` the three
-                    // buttons, instead of three layer selectors.
-                    let selects = match layer {
-                        l if !l.is_thumb_layer() => true,
-                        l => keymap::THUMB_LAYER[i] == l || keymap::THUMB_LAYER_BUTTON[i] == l,
-                    };
-                    if selects {
-                        Action::Lt {
-                            layer: keymap::THUMB_LAYER[i],
-                            usage: keymap::THUMB_TAP[own as usize][i],
-                        }
-                    } else {
-                        layer.hand_table(layer.solo_view(own)).thumbs[i]
-                    }
-                } else if row < 3 {
-                    layer.hand_table(layer.solo_view(own)).keys[row][col]
-                } else {
-                    Action::None
-                }
-            }
+        let table = self.layer().hand_table(hand);
+        if keymap::is_thumb(row, col) {
+            table.thumbs[keymap::thumb_index(col)]
+        } else if row < 3 {
+            table.keys[row][col]
+        } else {
+            Action::None // row 3 columns 0 and 1 are not wired
         }
     }
 

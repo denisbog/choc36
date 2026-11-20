@@ -13,7 +13,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | piece | state | evidence / notes |
 |---|---|---|
 | USB HID keyboard + mouse (both halves) | **works** | `1209:0001 choc36 keyboard (left/right)`, `event-kbd` + `event-mouse` nodes, `set-vtor` fix (`9b9a762`) |
-| Miryoku engine, solo + split mapping | **works** | 23 host tests (`cd core && cargo test`); solo mode now shows the layer's own Miryoku thumb keys (`Num` = numpad with `0`/`.`) |
+| Miryoku engine, faithful two-hand mapping | **works** | 18 host tests (`cd core && cargo test`); the single local `Mode::Solo` mapping was removed -- the keymap is upstream Miryoku (thumb on one hand layers the *other* hand), and `examples/split_map.rs` prints it |
 | DFU / UF2 updates | **works** | flashed left (USB), left (BLE), right via `XIAO-SENSE` drive; `GPREGRET=0x57` entry verified |
 | BLE stack up (MPSL + SDC + trouble-host) | **works** | scans as `choc36 left` `[FF:E4:05:08:8F:FF]` |
 | GATT HID service discovered by the host | **works** | BlueZ: `Connected: yes`, `UUID 00001812`, `ServicesResolved` |
@@ -23,7 +23,7 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | Bonds in flash | **works on hardware** | `0xE0000..0xE2000` via `sequential-storage`; after a UF2 update the log shows `restored the stored bond` and BlueZ re-encrypts with `[smp] Encrypted using bond`, no re-pairing |
 | Security RNG | **fixed** | `vendor/trouble-host` patch exposes `Stack::set_random_generator_seed`; firmware seeds it from `LeRand` → `BLE: security RNG seeded from the controller` |
 | DFU over USB / logging over USB | **works** | `tools/flash.sh <half>` = build + `printf DFU > /dev/ttyACMx` + write + verify; `defmt-print … serial --path /dev/ttyACMx` streams the firmware log |
-| BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; falls back to solo when the peer is absent |
+| BLE split link (Miryoku cross-hand layers) | **implemented, needs both halves powered** | left half = split central (`ff10`/`ff11`), right half serves its matrix and is muted while linked; a half whose peer is absent keeps its own keys (`split link down: this half keeps only its own keys`) |
 | two-stage idle sleep | **light stage works on hardware; deep stage is the verified System OFF path behind a 10 min timer** | `fw/src/power.rs` + the sleep block in `main.rs`.  2 min idle -> *light sleep*: matrix scan, LED, BLE advertisement and split-link retry park, RAM/links/USB stay, GPIOTE **PORT event** on the matrix `SENSE` lines wakes it and **the key is typed** (`light sleep over: a key press woke the half (and is typed)`, seen on hardware 2025-11-14).  10 min more -> *deep sleep*: System OFF ~1.5 uA, wake = boot (log verified earlier: `BLE: closing the link for sleep` / `idle … sleeping (System OFF)` / `woke from deep sleep …` from `GPREGRET2`) |
 | bond store (multi-peer) + `BondLost` cleanup | **works on hardware** | keyed by `Address::to_bytes`, old `()` record migrated at boot, boots log `restored 1 stored bond(s)` then `… 2 …` once the split link pairs; `BondLost` deletes RAM+flash when no new bond follows |
 | split link encryption | **works on hardware** | `ff11` is `permissions(encrypted)`; the left half pairs (Just Works, bonded) before subscribing — log `BLE: split link encrypted`, and both halves keep working with each other muted/split |

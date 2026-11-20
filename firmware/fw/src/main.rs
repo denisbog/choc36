@@ -55,7 +55,7 @@ mod usb_log;
 mod usb_dfu;
 
 use led::{Color, Pattern, Rgb};
-use miryoku_core::keymap::{Mode, Side, COLS, ROWS};
+use miryoku_core::keymap::{Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
 use miryoku_core::{Engine, Report};
 
@@ -309,7 +309,7 @@ async fn main(_spawner: Spawner) {
         Input::new(p.P1_14, Pull::Down),
         Input::new(p.P1_15, Pull::Down),
     ];
-    let mut engine = Engine::new(Mode::Solo(SIDE));
+    let mut engine = Engine::new();
 
     // ---- Bluetooth (optional): each half is its own BLE HID keyboard
     #[cfg(feature = "ble")]
@@ -431,16 +431,19 @@ async fn main(_spawner: Spawner) {
                 }
                 ble::LOCAL_KEYS.store(bits, Ordering::Relaxed);
 
+                // The mapping never changes -- it is Miryoku's, both hands and
+                // each hand's own layer content -- so a lost peer only has to
+                // release what it was holding.  This half then keeps its own
+                // keys: letters, mods and the Button layer, but not the layer
+                // content that lives on the other hand.
                 let up = ble::SPLIT_UP.load(Ordering::Relaxed);
                 if up != split_mode {
                     split_mode = up;
                     if up {
-                        info!("engine: split mode, both halves share one layer stack");
-                        engine.set_mode(Mode::Split);
+                        info!("split link up: both halves share one layer stack");
                     } else {
-                        info!("engine: solo mode, this half is on its own");
+                        info!("split link down: this half keeps only its own keys");
                         engine.release_hand(peer_side);
-                        engine.set_mode(Mode::Solo(SIDE));
                     }
                 }
                 let peer = ble::PEER_KEYS.load(Ordering::Relaxed);
@@ -752,7 +755,7 @@ async fn main(_spawner: Spawner) {
                 info!("no key press for {} ms: deep sleep", now_ms.wrapping_sub(last_key_ms));
                 // Release everything first: the host must not be left with a
                 // stuck key or a layer latched behind it.  A split peer's keys
-                // are released too -- that half falls back to solo when this
+                // are released too -- that half keeps its own keys when this
                 // link dies.
                 engine.release_hand(SIDE);
                 #[cfg(feature = "ble")]
