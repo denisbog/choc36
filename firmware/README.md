@@ -106,6 +106,10 @@ application:
   firmware sees `DFU`, writes `GPREGRET = 0x57` and resets.
 * **1200-baud touch** — `stty -F /dev/ttyACMx 1200` then closing the port (the
   Arduino/Adafruit convention) does the same, so generic tooling works too.
+* **`printf RESET > /dev/ttyACMx`** — a plain cold start of the *application*
+  (not DFU).  The BOOT key cannot do this while a host is present — there it
+  means DFU — and pulling the cable is the only other way, so this is how you
+  re-run boot, bonding or a leaking-layer report without touching the board.
 
 All of them end in the same `enter_bootloader()` the key combo and the fault
 handlers use, so the board can never end up dark.  Two qualifications:

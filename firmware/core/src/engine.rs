@@ -117,6 +117,17 @@ impl Engine {
         }
     }
 
+    /// What the key at `hand`/`row`/`col` does **on the current layer stack**.
+    ///
+    /// For the boot-trigger diagnostics: the firmware can report what it thinks a
+    /// press means, which is otherwise only visible as whatever the host types.
+    pub fn action_at(&self, hand: Side, row: usize, col: usize) -> Action {
+        if row >= keymap::ROWS || col >= COLS {
+            return Action::None;
+        }
+        self.action_for(slot(hand, row, col))
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }

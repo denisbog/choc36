@@ -398,6 +398,20 @@ async fn main(_spawner: Spawner) {
                     if count[r][c] >= DEBOUNCE_SCANS {
                         count[r][c] = 0;
                         stable[r][c] = raw[r][c];
+                        // What this half thinks a press means, per key and layer:
+                        // the only way to tell a misplaced combo (an inner thumb
+                        // held instead of the pinky, say) from a firmware bug.
+                        // `debug`, so it is compiled out of a normal build; set
+                        // `DEFMT_LOG=debug` in `fw/.cargo/config.toml` to see it.
+                        if raw[r][c] {
+                            debug!(
+                                "key r{}c{} layer {:?} -> {:?}",
+                                r,
+                                c,
+                                defmt::Debug2Format(&engine.layer()),
+                                defmt::Debug2Format(&engine.action_at(SIDE, r, c))
+                            );
+                        }
                         engine.key(now_ms, SIDE, r, c, raw[r][c]);
                         last_key_ms = now_ms;
                     }
