@@ -107,9 +107,14 @@ application:
 * **1200-baud touch** — `stty -F /dev/ttyACMx 1200` then closing the port (the
   Arduino/Adafruit convention) does the same, so generic tooling works too.
 
-Both end in the same `enter_bootloader()` the key combo and the fault handlers
-use, so the board can never end up dark.  Before the bootloader drop, or if the
-firmware is wedged, the old ways still work:
+All of them end in the same `enter_bootloader()` the key combo and the fault
+handlers use, so the board can never end up dark.  One exception: **with no USB
+host present** (running on the battery) a boot request does a plain `SCB::sys_reset`
+instead of entering DFU — the UF2 bootloader would have nothing to talk to and
+would sit there as a dead keyboard until the cable is plugged in.  The
+application comes straight back, and the request can be repeated once the cable
+is in.  Before the bootloader drop, or if the firmware is wedged, the old ways
+still work:
 
 * double-tap the module's **reset** button, or
 * hold the **bottom-outer pinky** (`Z` / `/`, the Button layer) and press the

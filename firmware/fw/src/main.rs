@@ -639,8 +639,21 @@ async fn main(_spawner: Spawner) {
                     REPORTS.try_send(report).ok();
                 }
             }
+            // A boot request (the BOOT key combo, or `DFU` on the serial port)
+            // enters the UF2 bootloader -- but only with a cable in.  On battery
+            // the bootloader has no host to talk to and just sits there, i.e. a
+            // dead keyboard until someone plugs it in, so "boot me" means a plain
+            // reset there: the application comes straight back and the request can
+            // be repeated once the cable is connected.
             if engine.take_boot() {
-                enter_bootloader();
+                // VBUS *and* enumeration: a charger puts VBUS on the connector
+                // without being a host the bootloader could talk to.
+                if CONFIGURED.load(Ordering::Relaxed) && vbus_present() {
+                    enter_bootloader();
+                } else {
+                    info!("boot requested with no USB host: resetting instead of DFU");
+                    cortex_m::peripheral::SCB::sys_reset()
+                }
             }
 
             // ---- two-stage idle sleep (`power.rs`)
