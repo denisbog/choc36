@@ -41,7 +41,7 @@
 use core::sync::atomic::{AtomicU16, AtomicU8, Ordering};
 
 use defmt::{debug, info, warn};
-use embassy_nrf::gpio::{Level, Output, OutputDrive};
+use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::saadc::{
     ChannelConfig, Config as AdcConfig, Gain, Oversample, Reference, Resolution, Saadc, Time,
 };
@@ -174,6 +174,48 @@ pub fn state() -> State {
 }
 
 // ---------------------------------------------------------------------------
+// Charger status
+// ---------------------------------------------------------------------------
+
+/// The charger's status output: `P0.17` on the module (`~CHG`, open drain, and
+/// the same signal that drives the red charge LED).
+///
+/// This -- not VBUS -- is what says "the cell is actually taking current".  It
+/// goes inactive when the charge finishes, when there is no cell fitted, and on
+/// a charger fault, and it works the same on a dumb charger that never
+/// enumerates USB.  [`Charger::charging`] is polled by the scan loop for the
+/// charge-level LED (`crate::led`), so it is a plain GPIO read, no de-bouncing:
+/// the line is static for minutes at a time.
+pub struct Charger {
+    pin: Input<'static>,
+}
+
+impl Charger {
+    pub fn new(pin: Peri<'static, peripherals::P0_17>) -> Self {
+        // `Pull::Up`, and on *this* module that is the whole story: the
+        // schematic's charger (LGS4056H) wires its `CHRG` output only to the
+        // module's own red 0402 charge LED (USB+ -> 2k -> LED -> CHRG) and its
+        // `DONE` output nowhere, so no MCU pin sees the charger at all.  P0.17
+        // is therefore floating here -- the pull makes the reading a stable,
+        // honest "not charging" instead of a random one, and the charge gauge in
+        // `main.rs` falls back to a steady colour (level only, no blink).
+        //
+        // Where the pin *is* wired (Seeed XIAO nRF52840: `P0.17` = `~CHG`, open
+        // drain, LOW while charging) this reads the real thing and the gauge
+        // blinks.  Measured false on both pulls with a cell that was climbing,
+        // which is what pointed at the module wiring above.
+        Self {
+            pin: Input::new(pin, Pull::Up),
+        }
+    }
+
+    /// True while the charger is pushing current into the cell.
+    pub fn charging(&self) -> bool {
+        self.pin.is_low()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Monitor
 // ---------------------------------------------------------------------------
 
@@ -272,7 +314,17 @@ impl Monitor {
         let mut unreadable = false;
 
         loop {
-            Timer::after(if fast > 0 { FAST_PERIOD } else { SAMPLE_PERIOD }).await;
+            // A cable in means the cell voltage is moving (a full charge takes
+            // about an hour and the LED gauges it), so sample every 2 s instead
+            // of every 30: the divider's 2.3 uA is nothing next to USB power.
+            // On battery the slow cadence stays.
+            let on_usb = pac::POWER.usbregstatus().read().vbusdetect();
+            Timer::after(if fast > 0 || on_usb {
+                FAST_PERIOD
+            } else {
+                SAMPLE_PERIOD
+            })
+            .await;
             fast = fast.saturating_sub(1);
 
             match self.cell_mv().await {

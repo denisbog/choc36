@@ -20,6 +20,7 @@ use embassy_nrf::{bind_interrupts, peripherals, rng, Peri};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
+use embassy_sync::signal::Signal;
 use nrf_mpsl::Flash;
 use nrf_sdc::mpsl;
 use nrf_sdc::{self as sdc};
@@ -96,6 +97,39 @@ async fn wait_for_sleep() {
     while !sleeping() {
         Timer::after_millis(10).await;
     }
+}
+
+// ------------------------------------------------------- status LED events
+//
+// The pins belong to the scan loop (`crate::led`), which is also where the
+// "level" states live (advertising, USB, battery).  The Bluetooth task only
+// reports what happened, as one-shot events.
+
+/// One-shot status-LED events for the scan loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LedEvent {
+    /// A central connected, and the link still has to be secured.
+    LinkUp,
+    /// Bonded, or a stored bond re-encrypted: the link is trusted.
+    Paired,
+    /// The link ended.
+    LinkLost,
+    /// Pairing failed, or the bond store could not be read.
+    Failed,
+}
+
+/// Latched rather than queued: one connection produces several events within a
+/// few milliseconds (link up, then encrypted), and the LED only ever shows the
+/// most recent one.  `Signal::signal` overwrites, which is exactly that.
+static LED_EVENT: Signal<CriticalSectionRawMutex, LedEvent> = Signal::new();
+
+/// Take the pending LED event, if any -- called once per pass of the scan loop.
+pub fn take_led_event() -> Option<LedEvent> {
+    LED_EVENT.try_take()
+}
+
+fn signal_led(event: LedEvent) {
+    LED_EVENT.signal(event);
 }
 
 /// The fixed address of a half (both halves advertise a fixed random address).
@@ -495,6 +529,7 @@ pub async fn run(
 
     if unreadable {
         warn!("BLE: bond store unreadable, starting without bonds (re-pair once)");
+        signal_led(LedEvent::Failed);
     } else {
         let count = found.iter().flatten().count();
         if stale {
@@ -590,6 +625,7 @@ pub async fn run(
             warn!("BLE: could not set bondable");
         }
         CONNECTED.store(true, Ordering::Release);
+        signal_led(LedEvent::LinkUp);
         if let Ok(task) = conn_params_task(conn.raw().clone(), stack) {
             spawner.spawn(task);
         } else {
@@ -606,6 +642,7 @@ pub async fn run(
         // it is power-cycled.
         conn.raw().disconnect();
         CONNECTED.store(false, Ordering::Release);
+        signal_led(LedEvent::LinkLost);
         info!("BLE: disconnected");
         // The main loop is parking the MCU: stop advertising and let the
         // keyboard task finish.  System OFF follows within milliseconds.
@@ -806,6 +843,7 @@ async fn gatt_events(
                     security_level.encrypted(),
                     bond.is_some()
                 );
+                signal_led(LedEvent::Paired);
                 if let Some(bond) = bond {
                     let identity = bond.identity;
                     let key = BondKey::of(&identity);
@@ -824,11 +862,16 @@ async fn gatt_events(
             }
             GattConnectionEvent::PairingFailed(err) => {
                 warn!("BLE: pairing failed: {}", defmt::Debug2Format(&err));
+                signal_led(LedEvent::Failed);
                 if let Some(identity) = stale_bond.take() {
                     forget_bond(identity.addr, stack, storage).await;
                 }
             }
-            GattConnectionEvent::Encrypted { .. } => info!("BLE: link encrypted"),
+            GattConnectionEvent::Encrypted { .. } => {
+                info!("BLE: link encrypted");
+                // A stored bond re-encrypted on reconnect: trusted link.
+                signal_led(LedEvent::Paired);
+            }
             // The serving half asks for a HID-friendly connection interval; the
             // central has to answer, or the request is dropped (and the link then
             // dies with a supervision timeout).

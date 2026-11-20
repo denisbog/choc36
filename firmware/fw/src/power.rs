@@ -49,17 +49,20 @@ pub const LIGHT_SLEEP_AFTER_MS: u32 = 2 * 60 * 1000;
 /// for real: ten minutes, i.e. twelve minutes idle in total.
 pub const DEEP_SLEEP_AFTER_MS: u32 = 10 * 60 * 1000;
 
-/// Sleep while a USB host powers the half?
+/// Sleep while a cable is in?
 ///
-/// `true` (the default) follows "sleep after two idle minutes, wake on any key"
-/// regardless of how the half is powered.  The cost of that choice is that a
-/// wired half is unreachable while it sleeps and the host sees it disappear
-/// (VBus cannot wake it); a key press brings it back within the boot time.
+/// Gone as a knob: a half with VBUS present now stays awake, because the status
+/// LED shows the **charge level** while a cable is in (`main.rs`, `charge_color`)
+/// and a parked scan loop would freeze that at whatever it was two minutes after
+/// plugging in.  The cost is an awake half on host power -- which is what a cable
+/// means anyway -- and the charge keeps the cell up, so the idle timers only
+/// matter on battery, where they run as before (`LIGHT_SLEEP_AFTER_MS` and
+/// `DEEP_SLEEP_AFTER_MS`, timed from the last key press).
 ///
-/// Set this to `false` to keep the half awake whenever the USB host has
-/// configured it — useful for logging or flashing sessions, where a half that
-/// resets after two idle minutes would break the CDC session.
-pub const SLEEP_ON_USB: bool = true;
+/// A half that must sleep on a cable for a logging or flashing session can set
+/// this back to `true` and use it in the sleep condition in `main.rs`.
+#[allow(dead_code)]
+pub const SLEEP_ON_USB: bool = false;
 
 /// Why the MCU was parked, kept in `GPREGRET2` across the System OFF.
 ///

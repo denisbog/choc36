@@ -24,7 +24,8 @@ firmware/
 │   ├── src/engine.rs         layer stack, tap-hold, HID report building
 │   └── tests/engine.rs       behaviour tests (cargo test)
 ├── fw/                       the binary: matrix scan, USB HID, BLE, DFU
-│   ├── src/main.rs           scan loop, USB HID, LED, the sleep triggers
+│   ├── src/main.rs           scan loop, USB HID, the sleep triggers
+│   ├── src/led.rs            status LED: RGB patterns, colour = meaning
 │   ├── src/power.rs          light/deep sleep + the any-key wake-up arming
 │   ├── src/battery.rs        cell voltage, low warning, over-discharge cutoff
 │   └── src/ble.rs            BLE HID, pairing/bonds, split link
@@ -47,6 +48,8 @@ firmware/
 | ROW3 | P1.15 | D10 | thumbs |
 | VBAT_EN | P0.14 | — | module's `READ_BAT_ENABLE`, held LOW: enables the battery divider |
 | VBAT | P0.31 | — | AIN7, module's battery divider (1 M / 510 k) → SAADC |
+| CHG_STAT | P0.17 | — | charger's `~CHG`, open drain: LOW while the cell is charging.  Also drives the module's own red charge LED |
+| LED_R / LED_G / LED_B | P0.26 / P0.30 / P0.06 | — | RGB status LED, common anode: LOW = lit.  See [LED status](#led-status) |
 | (spare) | P0.05 | D5 | free analog pin, for an external battery divider on modules without one |
 
 Diodes are **COL2ROW** (anode on the switch/column side, cathode on the row),
@@ -156,18 +159,73 @@ fixes the record (and is the recommended way to flash).
 
 ### LED status
 
-The module's red LED (`P0.26`, inside the XIAO module — not a part on the PCB) is
-the firmware's only output.  Everything below is decided in one place,
-`fw/src/main.rs` (the `match battery::state()` block in the scan loop), and the
-battery warnings deliberately override the link indication:
+The module's **RGB LED** (`P0.26` red, `P0.30` green, `P0.06` blue — inside the
+XIAO module, not a part on the PCB) is the firmware's only output.  It is decoded
+in one place, `fw/src/led.rs`, on two axes so that it reads from across the desk
+and does not depend on telling red from green:
+
+* **colour is the meaning** — blue = radio (advertising, link lost), cyan =
+  securing the link, green = success/alive, yellow = low cell, red = fault,
+  white = going to sleep;
+* **rhythm is the urgency** — slow blink = waiting, double blink = right now,
+  fast triple = shutting down.
 
 | LED | meaning | cause |
 |---|---|---|
-| **steady on** | USB configured **and VBUS present** — typing works | the host enumerated the device (`CONFIGURED`) and `POWER.USBREGSTATUS.VBUSDETECT` says the cable is in |
-| **dark** | nothing to show: no USB host, no BLE central connected, and the 30 s advertising blink is over — or the firmware never got past clock/`embassy_nrf::init` on a USB-only build | normal on battery; on a USB-only build a permanently dark LED after flashing means a boot problem (`set-vtor`, or an image not linked at `0x27000`) |
-| **blinking, 2 Hz** | BLE build, no central connected: advertising and waiting for a host.  It stops after `BLE_STATUS_BLINK_MS` = 30 s so a wireless half does not burn power on a status light | `now_ms < 30_000` and neither USB nor a BLE link |
-| **one short flash every 5 s** | **battery low**: the cell read ≤ `WARN_MV` (3600 mV).  Keep typing, charge or replace the cell | `battery::State::Low` |
-| **three fast blinks (120 ms on/off), then dark** | **battery at the cut-off**: three consecutive readings at ≤ `CUTOFF_MV` (3450 mV), the MCU is entering **System OFF** (~1.5 µA).  Press any key to wake it; if the cell is still empty it blinks and shuts down again | `battery::State::Critical` |
+| **R → G → B once at boot** | self test, 100 ms each: every die and every pin works (a dead channel is otherwise invisible until its colour is needed) | `led.self_test()`, before USB comes up |
+| **red / yellow / green, steady** | the **charge level** while a cable is in: red = cell under 3700 mV, yellow = under 4050 mV, green = above (full, and also "USB configured, typing works"; a half with no cell fitted shows the same green) | VBUS present (`POWER.USBREGSTATUS.VBUSDETECT`) — the module's charger status is *not* routed to the MCU here, see below |
+| **blue, 500 ms blink** | BLE build, no central connected: advertising and waiting for a host.  It stops after `BLE_STATUS_BLINK_MS` = 30 s so a wireless half does not burn power on a status light | `now_ms < 30_000` and neither USB nor a BLE link |
+| **cyan, fast double blink** | a central connected and the link is still being secured (first pairing) | `CONFIGURED`-independent: a `GattConnectionEvent` right after connect |
+| **green, two pulses** | **paired** — bond stored, or the stored bond re-encrypted on a reconnect | `PairingComplete` / `Encrypted` |
+| **blue, one short flash** | the Bluetooth link ended | disconnect |
+| **red, double blink twice** | fault: pairing failed, or the bond store could not be read | `PairingFailed`, unreadable bond store |
+| **dark** | nothing to show: no USB host, no BLE central connected and the 30 s advertising blink is over — or the firmware never got past clock/`embassy_nrf::init` on a USB-only build | normal on battery; on a USB-only build a permanently dark LED after flashing means a boot problem (`set-vtor`, or an image not linked at `0x27000`) |
+| **white, fading 300/200/100 ms** | entering the **light sleep** (two idle minutes) | `power::light_sleep` |
+| **white, one long pulse (1 s)** | entering **System OFF** (ten more idle minutes, or the cutoff) | `power::sleep` |
+| **green, one short flick** | woke from the light sleep: alive, and that key press is being typed | `power::LightExit::Key` |
+| **yellow, one short flash every 5 s** | **battery low**: the cell read ≤ `WARN_MV` (3600 mV).  Keep typing, charge or replace the cell | `battery::State::Low` |
+| **red, three fast blinks (120 ms on/off), then dark** | **battery at the cut-off**: three consecutive readings at ≤ `CUTOFF_MV` (3450 mV), the MCU is entering **System OFF** (~1.5 µA).  Press any key to wake it; if the cell is still empty it blinks and shuts down again | `battery::State::Critical` |
+
+The two sleep indications are the only ones that **block** the scan loop: the
+fade has to play out while nothing else drives the pins.  White is suppressed
+while the cell is `Low`/`Critical` — all three dies at once is the one pattern
+that can dip a flat cell's rail, and the yellow/red pattern already says what is
+happening.  And a half that is charging does **not** go to light sleep: the gauge
+is the point of the light then, and that half is on USB power anyway.
+
+**Two lights on a cable, not one — and the MCU cannot see the charger.** The
+module has a three-in-one RGB LED (all three dies verified on hardware: red
+P0.26, green P0.30, blue P0.06, common anode), *plus* its own red 0402 **charge**
+LED, wired by the charger itself:
+
+```text
+LGS4056H (DFN8 2x2, the module's charger)
+  CE   <- USB+          DONE -> not connected anywhere
+  CHRG -> NPD5 cathode  NPD5 = 0402 red LED, anode via CDR7 2k to USB+
+```
+
+So that LED — not `P0.17`, which is floating on this module — is the "current is
+flowing" indicator, and the RGB light is the level.  Because no MCU pin ever sees
+`CHRG`, the gauge is **steady colour only**: there is no "blinking while
+charging" on this hardware.  `battery::Charger` still reads `P0.17` and blinks on
+modules that do route `~CHG` there (Seeed XIAO); on this one it reads HIGH, which
+is why the charge rows above say "steady".
+
+The gauge itself is deliberately coarse: while charging, the cell *terminal*
+voltage sits well above its resting voltage (3.7 V of charge reads ~3.9 V at
+100 mA, and the constant-voltage phase holds 4.2 V long before the charge
+terminates), so treat the colour as "roughly how far along", never as a percentage.
+The BLE battery level (`BLE: battery 3814 mV, 51 %`) has the same bias while the
+cable is in; it is honest only with the cable out.
+
+**Dimming.** The dies are not driven from plain GPIOs: they are three channels of
+`PWM0` at 1 kHz (`SimplePwm` in `led.rs`), each lit die at `BRIGHTNESS` =
+200/1000 = **20 % duty**.  Full drive is ~13 mA per die and blinding on a desk,
+and yellow/cyan/white light three dies at once, so a fixed fraction keeps every
+colour the same intensity — raise `BRIGHTNESS` for a brighter light or drop it to
+~100 at night, nothing else changes.  The PWM is `park`ed (dies dark, counter
+stopped) before a light sleep, since a running counter would cost ~10 µA against
+a 3 µA stage; the first colour after waking re-enables it.
 
 Worth knowing when reading the LED:
 
@@ -176,22 +234,27 @@ Worth knowing when reading the LED:
   in), on a fresh boot (`Unknown`), or during the first three fast readings after
   boot.  So a half can blink "low" at 3677 mV because it dipped below 3600 mV
   earlier; it is not recomputed from the current value alone.
-* **Dark also means asleep.** After two idle minutes the half starts its
-  light sleep — LED out, advertisement off, USB and RAM kept; ten minutes later
-  it enters System OFF and the USB device goes away too.  Any key press brings
+* **Dark also means asleep.** After two idle minutes the half fades the LED out
+  white (300/200/100 ms) and starts its light sleep — LED out, advertisement
+  off, USB and RAM kept; it flickers green when a key brings it back.  Ten
+  minutes later it enters System OFF (a last long white pulse) and the USB
+  device goes away too.  Any key press brings
   it back (see
   [Idle sleep](#idle-sleep-light-2-min-then-deep-10-min)).
-* **USB wins over the link state** for a healthy battery: steady on.  Only a
-  battery warning outranks it.
+* **USB wins over the link state** for a healthy battery: green, steady.  Only a
+  battery warning outranks it, and a one-shot event blink (paired, fault) is
+  allowed to finish first: `led.animating` keeps the level state off the LED
+  until then, or the confirmation would be cut short a millisecond later.
 * **"USB configured" alone is not enough**: the firmware lies to the embassy USB
   driver (`SoftwareVbusDetect`, because the hardware detector wants the
   `POWER_CLOCK` interrupt that MPSL owns), so `CONFIGURED` stays true after the
   cable is pulled.  `POWER.USBREGSTATUS.VBUSDETECT` is polled for the truth, and
   the LED/routing follow *that* — a half on battery goes dark instead of burning
-  mA on a red LED, and stops routing reports at a host that is no longer there.
+  mA on an LED, and stops routing reports at a host that is no longer there.
   The log says `USB: no VBUS, running on the battery` / `USB: VBUS present and
   configured, wired host` when it changes.
-* **A connected central makes the LED dark** in the BLE build, and a half that is
+* **A connected central makes the LED dark** in the BLE build (green pulses at
+  connect, then nothing), and a half that is
   muted because the *other* half is typing looks the same as an idle one — the
   LED says nothing about the split link.  Check that from the host side instead:
   if the serving half still advertises (`bluetoothctl scan on` shows
@@ -287,7 +350,7 @@ one does not:
 
 | stage | when | what stops | what a key press costs |
 |---|---|---|---|
-| **light sleep** | 2 min without a key change (`LIGHT_SLEEP_AFTER_MS`) | matrix scan, LED, BLE advertising (when unlinked), the split-link retry | nothing: the scan resumes in a few ms and **the key is typed** |
+| **light sleep** | 2 min without a key change (`LIGHT_SLEEP_AFTER_MS`), never while VBUS is present (the charge gauge needs the scan loop) | matrix scan, LED, BLE advertising (when unlinked), the split-link retry | nothing: the scan resumes in a few ms and **the key is typed** |
 | **deep sleep** | 10 more min in light sleep (`DEEP_SLEEP_AFTER_MS`), i.e. 12 min idle | everything: System OFF, ~1.5 µA | a full boot (~0.3–1 s), and the waking press is swallowed |
 
 **Light sleep** keeps RAM, the layer stack, USB and any live link.  The matrix
@@ -311,9 +374,11 @@ retained: layers start at `Base` and the BLE host has to reconnect.
 What counts as activity: a debounced matrix change on this half *or* on the
 split peer.  Neither stage is entered while a key or a mouse button is down
 (both arm the level-triggered `DETECT`, which would wake the half straight
-back), and `power::SLEEP_ON_USB` (default `true`) decides whether a USB-powered
-half sleeps at all — VBus cannot wake an nRF52840, so a wired half that sleeps
-needs a key press.
+back), and a half with **VBUS present never sleeps**: the status LED is showing
+the charge level then, and the scan loop is what animates it, so sleeping would
+freeze the gauge two minutes after plugging in.  VBus cannot wake an nRF52840, so
+this also means a wired half stays reachable.  (`power::SLEEP_ON_USB` is the old
+knob for that decision; it is now `false` and unused, kept as documentation.)
 
 Log, in order:
 

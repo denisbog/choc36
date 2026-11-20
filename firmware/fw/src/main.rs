@@ -48,11 +48,13 @@ use embassy_usb::{Builder, Config as UsbConfig, Handler};
 mod battery;
 #[cfg(feature = "ble")]
 mod ble;
+mod led;
 mod power;
 #[cfg(feature = "usb-log")]
 mod usb_log;
 mod usb_dfu;
 
+use led::{Color, Pattern, Rgb};
 use miryoku_core::keymap::{Mode, Side, COLS, ROWS};
 use miryoku_core::report::REPORT_DESCRIPTOR;
 use miryoku_core::{Engine, Report};
@@ -192,12 +194,22 @@ async fn main(_spawner: Spawner) {
     let cfg = config::Config::default();
     let p = embassy_nrf::init(cfg);
 
-    // On-board RGB LED of the XIAO module: common anode, so LOW = on.
-    // It is the only status output this board has:
-    //   dark          -> the firmware did not get past embassy_nrf::init()
-    //   blinking      -> running, USB not configured by the host (yet)
-    //   lit           -> USB configured, typing should work
-    let mut led = Output::new(p.P0_26, Level::High, OutputDrive::Standard);
+    // On-board RGB LED of the XIAO module (common anode, so LOW = on): the only
+    // status output this board has.  It is decoded in `led.rs` -- colour is the
+    // meaning, rhythm is the urgency.  Dark here means the firmware did not get
+    // past `embassy_nrf::init`; everything else is described at the LED block in
+    // the scan loop below.
+    let mut led = Rgb::new(p.PWM0, p.P0_26, p.P0_30, p.P0_06);
+    // Red, green, blue once, ~540 ms: a dead die or a wrong pin is otherwise
+    // invisible until the colour it stands for is needed, and the boot has no log
+    // yet.  Runs before USB comes up, so it delays nothing but the boot.
+    led.self_test().await;
+
+    // The charger's own status line (P0.17, `~CHG`): LOW while the cell is
+    // taking current.  Its red LED lights with it, so on a cable the module
+    // shows red (charge) next to our own colour -- and this is what lets the
+    // RGB LED show the *level* instead of a dumb "plugged in".
+    let charger = battery::Charger::new(p.P0_17);
 
     // Battery: cell voltage from the module's own divider, over-discharge
     // cutoff below `battery::CUTOFF_MV`.  See `battery.rs`.
@@ -357,6 +369,13 @@ async fn main(_spawner: Spawner) {
         let mut count = [[0u8; COLS]; ROWS];
         // Last `usb` state, to log VBUS coming and going (see the link block).
         let mut usb_seen: Option<bool> = None;
+        // Last charge-status state, to log the charger starting and finishing.
+        let mut charge_seen: Option<bool> = None;
+        // Last charge-LED decision, logged when it changes (see the LED block).
+        let mut charge_led_seen: Option<(bool, Color)> = None;
+        // When that decision was last logged, so a cable left in still reports
+        // the gauge now and then (30 s while charging, a minute when steady).
+        let mut charge_led_ms: u32 = 0;
         let start = Instant::now();
         // When the last key (own or the split peer's) changed state; the idle
         // sleep timer starts here, so a fresh boot has the full two minutes.
@@ -457,44 +476,143 @@ async fn main(_spawner: Spawner) {
             #[cfg(not(feature = "ble"))]
             let ble_up = false;
 
-            // LED: on = USB configured, dark = wireless (no drain on battery).
-            // In the Bluetooth build it blinks for a while after boot while it
-            // is still advertising, then goes dark.  Battery warnings override
-            // the link indication:
-            //   low      -> one short blink every 5 s, keep typing
-            //   critical -> three fast blinks, then System OFF (~1.5 uA)
+            // ---- status LED (`led.rs`: colour = meaning, rhythm = urgency)
+            //
+            //   blue slow blink -> advertising, waiting for a host
+            //   cyan            -> link up, still being secured
+            //   green pulses    -> bonded, or awake again after a light sleep
+            //   green steady    -> USB configured (the only steady light, and
+            //                      only because the host pays for it)
+            //   dark            -> linked and quiet: the "all is well" state on
+            //                      battery
+            //   yellow blink    -> cell low, keep typing
+            //   red triple      -> cell critical, then System OFF
+            //   red double      -> fault (pairing failed, bond store unreadable)
+            //   white           -> going to sleep (in the sleep block below)
+            //
+            // One-shot events first: they own the LED until their sequence has
+            // played out (`led.animating`), so the level state below cannot cut a
+            // confirmation short one millisecond after it started.
+            #[cfg(feature = "ble")]
+            if let Some(event) = ble::take_led_event() {
+                let pattern = match event {
+                    // Link up but not yet secured: fast double blink, the same
+                    // rhythm as "pairing in progress".
+                    ble::LedEvent::LinkUp => Pattern::Pulses {
+                        color: Color::Cyan,
+                        seq: &[100, 100, 100],
+                    },
+                    // Bonded, or the stored bond re-encrypted: trusted link.
+                    ble::LedEvent::Paired => Pattern::Pulses {
+                        color: Color::Green,
+                        seq: &[150, 150, 150],
+                    },
+                    ble::LedEvent::LinkLost => Pattern::Pulses {
+                        color: Color::Blue,
+                        seq: &[100],
+                    },
+                    // The "pairing" rhythm in the colour that means fault.
+                    ble::LedEvent::Failed => Pattern::Pulses {
+                        color: Color::Red,
+                        seq: &[100, 100, 100, 600, 100, 100, 100],
+                    },
+                };
+                led.play(pattern, now_ms);
+            }
+            let led_busy = led.animating(now_ms);
+
+            // The charger's own status line is the only reliable "is the cell
+            // taking current".  Log the edges: they are rare, and they turn a
+            // field report ("is it charging?") into one grep.
+            let charging = vbus && charger.charging();
+            if vbus && Some(charging) != charge_seen {
+                charge_seen = Some(charging);
+                match (battery::millivolts(), charging) {
+                    (Some(mv), true) => info!("USB: charging, cell {} mV", mv),
+                    (Some(mv), false) => info!("USB: charge finished (or no cell) at {} mV", mv),
+                    (None, true) => info!("USB: charging, no readable cell voltage"),
+                    (None, false) => info!("USB: powered, no readable cell voltage"),
+                }
+            } else if !vbus {
+                charge_seen = None;
+            }
+
+            // Precedence: critical > charging > low > link state.  On a cable
+            // the charge level *is* the battery warning, and a finer one than
+            // "low", so the charging gauge outranks it.
             match battery::state() {
                 battery::State::Critical => {
                     warn!("battery critical, shutting down");
                     for _ in 0..3 {
-                        led.set_low();
+                        led.show(Color::Red);
                         Timer::after(Duration::from_millis(120)).await;
-                        led.set_high();
+                        led.off();
                         Timer::after(Duration::from_millis(120)).await;
                     }
                     battery::cutoff(); // never returns
                 }
+                _ if vbus => {
+                    if !led_busy {
+                        led.update(charge_pattern(charging), now_ms);
+                    }
+                    // Nothing about the light is visible in a serial capture, so
+                    // say what the gauge decided -- once per change, not once per
+                    // scan: the cell reading moves every 2 s while charging, the
+                    // band it falls in does not.
+                    // Nothing about the light is visible in a serial capture, so
+                    // say what the gauge decided: on every change, and then
+                    // periodically -- a verdict only visible at boot is lost, the
+                    // CDC port has no reader yet at that point.
+                    let decision = (charging, charge_color());
+                    let repeat_ms = if charging { 30_000 } else { 60_000 };
+                    if charge_led_seen != Some(decision)
+                        || now_ms.wrapping_sub(charge_led_ms) >= repeat_ms
+                    {
+                        charge_led_seen = Some(decision);
+                        charge_led_ms = now_ms;
+                        info!(
+                            "USB: charge LED {} {}, cell {} mV",
+                            if charging { "blinking" } else { "steady" },
+                            decision.1.name(),
+                            battery::millivolts()
+                        );
+                    }
+                }
                 battery::State::Low => {
-                    if now_ms % 5_000 < 120 {
-                        led.set_low();
-                    } else {
-                        led.set_high();
+                    // Yellow, one short blink every 5 s: warned, still typing.
+                    if !led_busy {
+                        led.update(
+                            Pattern::Blink {
+                                color: Color::Yellow,
+                                on_ms: 120,
+                                off_ms: 4_880,
+                            },
+                            now_ms,
+                        );
                     }
                 }
                 battery::State::Good | battery::State::Unknown => {
-                    if usb {
-                        led.set_low();
-                    } else if ble_up {
-                        led.set_high();
-                    } else {
-                        #[cfg(feature = "ble")]
-                        let blink = now_ms < BLE_STATUS_BLINK_MS;
-                        #[cfg(not(feature = "ble"))]
-                        let blink = true;
-                        if blink && (now_ms / 250) % 2 == 0 {
-                            led.set_low(); // waiting for a link
+                    if !led_busy {
+                        if ble_up {
+                            led.update(Pattern::Off, now_ms);
                         } else {
-                            led.set_high();
+                            #[cfg(feature = "ble")]
+                            let advertising = now_ms < BLE_STATUS_BLINK_MS;
+                            #[cfg(not(feature = "ble"))]
+                            let advertising = true;
+                            // Slow and blue: waiting, nothing is wrong.
+                            led.update(
+                                if advertising {
+                                    Pattern::Blink {
+                                        color: Color::Blue,
+                                        on_ms: 500,
+                                        off_ms: 500,
+                                    }
+                                } else {
+                                    Pattern::Off
+                                },
+                                now_ms,
+                            );
                         }
                     }
                 }
@@ -549,16 +667,45 @@ async fn main(_spawner: Spawner) {
                     .chain(stable.iter().flatten())
                     .any(|pressed| *pressed);
             let idle_ms = now_ms.wrapping_sub(last_key_ms);
-            if idle_ms >= power::LIGHT_SLEEP_AFTER_MS && !any_down && (power::SLEEP_ON_USB || !usb)
-            {
-                // Dark while asleep (common anode: high = off).  The LED block
-                // above recomputes it as soon as the half is back.
-                led.set_high();
+            // Not while a cable is in: the charge gauge is the point of the light
+            // then, and the scan loop is what animates it -- parked, the level
+            // would freeze at whatever it was two minutes after plugging in.
+            // The cost is an awake half on host power, which is what a cable
+            // means anyway; on battery (`!vbus`) the idle timers run as before.
+            if idle_ms >= power::LIGHT_SLEEP_AFTER_MS && !any_down && !vbus {
+                // Going to sleep: white, fading out (300/200/100 ms) -- the fade
+                // *is* the message, so this one blocks; the scan loop parks next
+                // and nothing would animate it.  Suppressed on a weak cell: white
+                // is all three dies at once, the only pattern that can dip a flat
+                // cell's rail, and the yellow/red battery pattern already says
+                // what is happening.
+                if !matches!(
+                    battery::state(),
+                    battery::State::Low | battery::State::Critical
+                ) {
+                    led.run(Pattern::Pulses {
+                        color: Color::White,
+                        seq: &[300, 150, 200, 150, 100],
+                    })
+                    .await;
+                }
+                // Dark, and the PWM stopped: the counter would tick for the
+                // whole sleep otherwise (~10 uA against a 3 uA stage).  The LED
+                // block above recomputes everything as soon as the half is back.
+                led.park();
                 if power::light_sleep().await == power::LightExit::Key {
                     // Awake again, with everything as it was: the pressed key is
                     // scanned and debounced by the next pass, and any key the
                     // peer half sent meanwhile is applied by the split block.
                     last_key_ms = start.elapsed().as_millis() as u32;
+                    // Green flick: alive, and the press was taken.
+                    led.play(
+                        Pattern::Pulses {
+                            color: Color::Green,
+                            seq: &[60],
+                        },
+                        last_key_ms,
+                    );
                     continue;
                 }
 
@@ -615,6 +762,14 @@ async fn main(_spawner: Spawner) {
                     // Give the controller time to transmit the terminate PDU.
                     Timer::after(Duration::from_millis(150)).await;
                 }
+                // White, one long pulse: the half is powering down for real and
+                // the next key press boots it from the top.  The links are closed
+                // by now, so a second of light costs nothing.
+                led.run(Pattern::Pulses {
+                    color: Color::White,
+                    seq: &[1000],
+                })
+                .await;
                 power::sleep().await; // never returns
             }
             Timer::after(Duration::from_millis(SCAN_PERIOD_MS)).await;
@@ -671,6 +826,43 @@ async fn main(_spawner: Spawner) {
 fn vbus_present() -> bool {
     pac::POWER.usbregstatus().read().vbusdetect()
 }
+/// The LED while a USB cable powers the half: the cell's charge level as a
+/// colour, **blinking** while the charger is actually pushing current, **steady**
+/// once it has finished.
+///
+/// The level comes from the cell *terminal* voltage, which while charging sits
+/// well above the resting voltage (a 3.7 V cell reads ~3.9 V at 100 mA, and the
+/// constant-voltage phase holds 4.2 V long before the charge terminates), so the
+/// gauge is coarse on purpose and reads optimistic: red = still catching up,
+/// yellow = the middle of the curve, green = at the top, watch for the blinking
+/// to stop.  The reliable end point is the charger's own status line, which is
+/// the steady light.
+/// The gauge colour on its own, so the scan loop can log the decision (the
+/// light itself is invisible in a serial capture) without recomputing it.
+fn charge_color() -> Color {
+    match battery::millivolts() {
+        // Nothing to gauge: no cell fitted (a cable-only half) or the divider is
+        // not populated.  Then the light is just "powered, typing works".
+        None => Color::Green,
+        Some(mv) if mv < 3_700 => Color::Red,
+        Some(mv) if mv < 4_050 => Color::Yellow,
+        Some(_) => Color::Green,
+    }
+}
+fn charge_pattern(charging: bool) -> Pattern {
+    let color = charge_color();
+    if charging {
+        // 1 s on / 1 s off: "still taking current", readable without colour.
+        Pattern::Blink {
+            color,
+            on_ms: 1_000,
+            off_ms: 1_000,
+        }
+    } else {
+        Pattern::Solid(color)
+    }
+}
+
 
 /// One full matrix pass; `out[row][col]` is true when the key is pressed.
 fn scan(cols: &mut [Output<'static>; 5], rows: &[Input<'static>; 4], out: &mut [[bool; COLS]; ROWS]) {
