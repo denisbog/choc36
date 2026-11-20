@@ -84,7 +84,8 @@ pub struct Engine {
     last_kbd: KeyboardReport,
     last_mouse: MouseReport,
     last_consumer: ConsumerReport,
-    boot: bool,
+    /// Which half asked for the bootloader, once one has (`None` = nobody).
+    boot: Option<Side>,
 }
 
 impl Engine {
@@ -112,7 +113,7 @@ impl Engine {
             last_kbd: KeyboardReport::default(),
             last_mouse: MouseReport::default(),
             last_consumer: ConsumerReport::default(),
-            boot: false,
+            boot: None,
         }
     }
 
@@ -152,9 +153,15 @@ impl Engine {
         }
     }
 
-    /// Set when the bootloader key was pressed; clears the flag.
-    pub fn take_boot(&mut self) -> bool {
-        core::mem::take(&mut self.boot)
+    /// Which **half** asked for the bootloader, if any; clears the flag.
+    ///
+    /// It has to say *which* half: in split mode the peer's matrix is fed into
+    /// this same engine (that is the point -- a thumb on one hand changes the
+    /// other hand's keys), so a `BOOT` key pressed on the other half would
+    /// otherwise boot this one, leaving the half that was pressed untouched and
+    /// the one that was not sitting in DFU.
+    pub fn take_boot(&mut self) -> Option<Side> {
+        self.boot.take()
     }
 
     /// Pop the next queued report.
@@ -390,7 +397,7 @@ impl Engine {
                 self.emit_keyboard();
             }
             Action::Layer(l) => self.push_layer(l),
-            Action::Bootloader => self.boot = true,
+            Action::Bootloader => self.boot = Some(hand_of(idx)),
             Action::Mouse(_) => self.update_mouse(0),
             Action::Consumer(usage) => {
                 self.consumer = usage;
@@ -549,6 +556,15 @@ const fn split(idx: usize) -> (usize, Side, usize, usize) {
 /// (hand, row, col) -> slot
 const fn slot(hand: Side, row: usize, col: usize) -> usize {
     hand as usize * NKEYS + row * COLS + col
+}
+
+/// The half a slot belongs to -- the inverse of [`slot`]'s hand offset.
+const fn hand_of(idx: usize) -> Side {
+    if idx >= NKEYS {
+        Side::Right
+    } else {
+        Side::Left
+    }
 }
 
 impl From<KeyboardReport> for Report {

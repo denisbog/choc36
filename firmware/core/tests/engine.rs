@@ -419,8 +419,28 @@ fn bootloader_is_reached_from_the_button_layer() {
     press(&mut e, 0, 2, 0, true); // Button
     e.tick(TAPPING_TERM_MS);
     press(&mut e, 220, 0, 4, true); // innermost top-row key
-    assert!(e.take_boot());
-    assert!(!e.take_boot(), "the flag clears");
+    assert_eq!(e.take_boot(), Some(Side::Left));
+    assert_eq!(e.take_boot(), None, "the flag clears");
+}
+
+#[test]
+fn bootloader_request_names_the_half_it_was_pressed_on() {
+    // In split mode the peer's matrix is fed into the same engine, so the
+    // request has to carry the half it came from -- otherwise pressing BOOT on
+    // one half boots the other one.
+    let mut e = new_split();
+    press_on(&mut e, 0, Side::Left, 2, 0, true); // Button layer (left pinky bottom)
+    e.tick(TAPPING_TERM_MS);
+    press_on(&mut e, 220, Side::Right, 0, 4, true); // BOOT, top row, right half
+    assert_eq!(e.take_boot(), Some(Side::Right));
+    assert_eq!(e.take_boot(), None, "the flag clears");
+
+    // ...and the same key on this half names this half.
+    let mut e = new_split();
+    press_on(&mut e, 0, Side::Left, 2, 0, true);
+    e.tick(TAPPING_TERM_MS);
+    press_on(&mut e, 220, Side::Left, 0, 4, true);
+    assert_eq!(e.take_boot(), Some(Side::Left));
 }
 
 #[test]
@@ -502,7 +522,7 @@ fn split_thumb_taps_and_layers_are_faithful_miryoku() {
     assert_eq!(tap_on(&mut e, 310, Side::Right, 1, 4)[0].keys[0], LEFT);
     // ...and the holding hand gets the feature column (Boot on the top pinky).
     press_on(&mut e, 320, Side::Left, 0, 0, true);
-    assert!(e.take_boot());
+    assert_eq!(e.take_boot(), Some(Side::Left));
 }
 
 #[test]

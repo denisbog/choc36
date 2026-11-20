@@ -108,12 +108,19 @@ application:
   Arduino/Adafruit convention) does the same, so generic tooling works too.
 
 All of them end in the same `enter_bootloader()` the key combo and the fault
-handlers use, so the board can never end up dark.  One exception: **with no USB
-host present** (running on the battery) a boot request does a plain `SCB::sys_reset`
-instead of entering DFU — the UF2 bootloader would have nothing to talk to and
-would sit there as a dead keyboard until the cable is plugged in.  The
-application comes straight back, and the request can be repeated once the cable
-is in.  Before the bootloader drop, or if the firmware is wedged, the old ways
+handlers use, so the board can never end up dark.  Two qualifications:
+
+* **Only the half that was pressed acts.** In split mode the peer's matrix is fed
+  into the same engine (that is the point — a thumb on one hand changes the other
+  hand's keys), so the request carries the half it came from (`Engine::take_boot
+  -> Option<Side>`); the other half logs and ignores it.  Pressing `BOOT` on the
+  right half boots the right half.
+* **With no USB host present** (running on the battery) a boot request does a
+  plain `SCB::sys_reset()` instead of entering DFU — the UF2 bootloader would
+  have nothing to talk to and would sit there as a dead keyboard until the cable
+  is plugged in.  VBUS alone is not enough: a charger puts VBUS on the connector
+  without being a host, so enumeration is required too.  The application comes
+  straight back, and the request can be repeated once the cable is in.  Before the bootloader drop, or if the firmware is wedged, the old ways
 still work:
 
 * double-tap the module's **reset** button, or

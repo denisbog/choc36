@@ -26,7 +26,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use defmt::{info, warn};
+use defmt::{debug, info, warn};
 // defmt needs exactly one global logger: either the USB serial below or RTT.
 #[cfg(feature = "rtt-log")]
 use defmt_rtt as _;
@@ -645,10 +645,19 @@ async fn main(_spawner: Spawner) {
             // dead keyboard until someone plugs it in, so "boot me" means a plain
             // reset there: the application comes straight back and the request can
             // be repeated once the cable is connected.
-            if engine.take_boot() {
-                // VBUS *and* enumeration: a charger puts VBUS on the connector
-                // without being a host the bootloader could talk to.
-                if CONFIGURED.load(Ordering::Relaxed) && vbus_present() {
+            // Only for the half the key was pressed on: in split mode the peer's
+            // matrix runs through this same engine, so the request carries the
+            // half it came from.  The peer sees the same event with its own side
+            // and acts on it itself.
+            if let Some(side) = engine.take_boot() {
+                if side != SIDE {
+                    debug!(
+                        "boot requested from the {} half, ignored here",
+                        if side == Side::Right { "right" } else { "left" }
+                    );
+                } else if CONFIGURED.load(Ordering::Relaxed) && vbus_present() {
+                    // VBUS *and* enumeration: a charger puts VBUS on the
+                    // connector without being a host the bootloader could talk to.
                     enter_bootloader();
                 } else {
                     info!("boot requested with no USB host: resetting instead of DFU");
