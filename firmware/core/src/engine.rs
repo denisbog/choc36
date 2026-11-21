@@ -10,12 +10,16 @@
 //!   it is held for [`TAPPING_TERM_MS`]; if it is released earlier it emits the
 //!   tap key.
 //! * a mod-tap becomes a **hold** when it is held for [`TAPPING_TERM_MS`], and,
-//!   with the `hold-on-other-key-press` cargo feature (QMK's option of the same
-//!   name, [`HOLD_ON_OTHER_KEY_PRESS`]), as soon as another key is pressed —
-//!   so `Ctrl`+`C` chords without waiting for the term.  Without the feature,
+//!   with the `chordal-hold` or `hold-on-other-key-press` cargo feature, as soon
+//!   as another key goes down — [`CHORDAL_HOLD`] only for a key on the *other*
+//!   half, so same-hand rolls keep their letters; [`HOLD_ON_OTHER_KEY_PRESS`]
+//!   for any key, which is faster to chord and blunter.  Without either,
 //!   interrupting a mod-tap does *not* trigger the modifier, which is what
 //!   keeps fast typing from swallowing the letter (QMK's default: a resolved
 //!   mod-tap never emits its tap).
+//!
+//! A layer-tap is not affected by either: the layer has to be in effect before
+//! the new key is looked up, so it always resolves on the other press.
 
 use crate::action::{Action, MouseAction};
 use crate::keymap::{self, Layer, Side, COLS, NKEYS};
@@ -24,16 +28,35 @@ use crate::report::{ConsumerReport, KeyboardReport, MouseReport, Report};
 /// How long a dual-function key must be held to become a hold, in ms.
 pub const TAPPING_TERM_MS: u32 = 200;
 
+/// If true, a mod-tap chords only with a key on the **other half** — QMK's
+/// `CHORDAL_HOLD`.
+///
+/// A cross-half chord (`Ctrl` on the left, `M` on the right) resolves on the
+/// press of the second key, exactly like [`HOLD_ON_OTHER_KEY_PRESS`].  A
+/// same-hand roll is left alone, so the home-row letters survive fast typing
+/// (`The`, `she`, `is` keep their first letter): the split knows every key's
+/// hand, so "did the typist mean a chord?" gets a better answer than "always".
+///
+/// Set at build time: `cargo build --release --features chordal-hold`, or
+/// `CHORDAL_HOLD=1 ./build.sh`.  Prefer this over
+/// [`HOLD_ON_OTHER_KEY_PRESS`]; with both features on, this one is what decides
+/// for same-hand keys.  It is also that flag's weaker half, so a mod-tap still
+/// waits out [`TAPPING_TERM_MS`] when the chord is on one hand.
+pub const CHORDAL_HOLD: bool = cfg!(feature = "chordal-hold");
+
 /// If true, a mod-tap becomes its hold as soon as another key goes down,
 /// without waiting out [`TAPPING_TERM_MS`] — QMK's `HOLD_ON_OTHER_KEY_PRESS`.
 /// (QMK's `PERMISSIVE_HOLD` is the weaker variant: it only fires once the
 /// interrupting key has been *released*, and applies the modifier retroactively.)
 ///
+/// Implied by [`CHORDAL_HOLD`], which is this restricted to the other half.
+///
 /// Set at build time, never at runtime: `cargo build --release --features
 /// hold-on-other-key-press`, or `HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh`.  Off by
 /// default: a mod-tap that resolves to a hold never emits its tap letter, so a
 /// fast roll over a home-row key loses that letter.
-pub const HOLD_ON_OTHER_KEY_PRESS: bool = cfg!(feature = "hold-on-other-key-press");
+pub const HOLD_ON_OTHER_KEY_PRESS: bool =
+    CHORDAL_HOLD || cfg!(feature = "hold-on-other-key-press");
 
 /// Mouse movement per report, and how often movement repeats while held.
 pub const MOUSE_STEP: i8 = 6;
@@ -260,11 +283,21 @@ impl Engine {
                 }
             }
         }
+        // A mod-tap can be resolved by this press instead of by the tapping
+        // term.  Only mod-taps: the layer-taps above have already resolved.
         if HOLD_ON_OTHER_KEY_PRESS {
             for i in 0..SLOTS {
-                if i != idx && matches!(self.keys[i], KeyState::Pending { .. }) {
-                    self.resolve_hold(now_ms, i);
+                if i == idx
+                    || !matches!(self.keys[i], KeyState::Pending { hold: Hold::Mod(_), .. })
+                {
+                    continue;
                 }
+                // Chordal hold: a chord is a key on the other half.  A same-hand
+                // roll is a letter, so it keeps its tap (`The`, `she`, `is`).
+                if CHORDAL_HOLD && split(i).1 == split(idx).1 {
+                    continue;
+                }
+                self.resolve_hold(now_ms, i);
             }
         }
 

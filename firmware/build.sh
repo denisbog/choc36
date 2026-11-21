@@ -6,12 +6,15 @@
 #   ./build.sh right        only the right half
 #   ./build.sh both ble     both halves with Bluetooth HID as well
 #
-# Environment:
-#   HOLD_ON_OTHER_KEY_PRESS=1   QMK's hold-on-other-key-press: a home-row mod
-#                               resolves as soon as another key goes down, so
-#                               Ctrl+C chords without the 200 ms tapping-term
-#                               wait (costs the tap letter of a rolled-over
-#                               home-row key; see core/src/engine.rs).
+# Environment (both default to 0; with both set, chordal-hold decides):
+#   CHORDAL_HOLD=1              QMK's chordal hold: a home-row mod resolves as
+#                               soon as a key on the *other* half goes down, so
+#                               Ctrl+<key> chords skip the 200 ms tapping term
+#                               while a same-hand roll keeps its letter.
+#   HOLD_ON_OTHER_KEY_PRESS=1   The blunter QMK option: any key resolves the
+#                               mod-tap, same hand included (costs the tap letter
+#                               of a rolled-over home-row key).
+# See core/src/engine.rs for the two constants and their trade-off.
 #
 # Output:
 #   dist/choc36-<half>.uf2       USB HID
@@ -34,16 +37,21 @@ ELF="$root/target/$target/release/choc36-fw"
 objcopy=arm-none-eabi-objcopy
 command -v "$objcopy" >/dev/null 2>&1 || objcopy=llvm-objcopy
 
-# Optional engine feature, from the environment (see the header).
-hokp=""
-case "${HOLD_ON_OTHER_KEY_PRESS:-0}" in
-    1 | yes | true | on) hokp="hold-on-other-key-press" ;;
-    0 | no | false | off | "") ;;
-    *)
-        echo "HOLD_ON_OTHER_KEY_PRESS: expected 0 or 1, got '$HOLD_ON_OTHER_KEY_PRESS'" >&2
-        exit 2
-        ;;
-esac
+# Optional engine feature, from the environment (see the header).  Prints the
+# cargo feature for a 1/0 value, so a typo cannot silently build the default; a
+# failed command substitution aborts the script under `set -e`.
+env_feature() {
+    case "$3" in
+        1 | yes | true | on) echo "$2" ;;
+        0 | no | false | off | "") ;;
+        *)
+            echo "$1: expected 0 or 1, got '$3'" >&2
+            exit 2
+            ;;
+    esac
+}
+chordal=$(env_feature CHORDAL_HOLD chordal-hold "${CHORDAL_HOLD:-0}")
+hokp=$(env_feature HOLD_ON_OTHER_KEY_PRESS hold-on-other-key-press "${HOLD_ON_OTHER_KEY_PRESS:-0}")
 
 build_half() {
     half=$1
@@ -54,9 +62,14 @@ build_half() {
         feature="${feature:+$feature,}ble"
         suffix="-ble"
     fi
-    [ -n "$hokp" ] && feature="${feature:+$feature,}$hokp"
+    note=""
+    for f in "$chordal" "$hokp"; do
+        [ -n "$f" ] || continue
+        feature="${feature:+$feature,}$f"
+        note="$note ($f)"
+    done
 
-    echo "==> building $half half${suffix}${hokp:+ (hold-on-other-key-press)}"
+    echo "==> building $half half${suffix}${note}"
     ( cd fw && cargo build --release ${feature:+--features "$feature"} )
 
     bin="$out/choc36-$half$suffix.bin"

@@ -6,11 +6,16 @@ description = "Miryoku keymap engine for the 3x5+3 split Choc keyboard (no_std, 
 license = "MIT OR Apache-2.0"
 
 [features]
-# QMK's HOLD_ON_OTHER_KEY_PRESS: a mod-tap resolves to its hold as soon as
-# another key goes down, instead of waiting out TAPPING_TERM_MS, so a chord like
-# Ctrl+C needs no 200 ms pause.  See `HOLD_ON_OTHER_KEY_PRESS` in src/engine.rs
-# for the cost.  The firmware forwards it as `hold-on-other-key-press` too, and
-# build.sh sets it from the HOLD_ON_OTHER_KEY_PRESS=1 environment variable.
+# QMK's CHORDAL_HOLD: a mod-tap resolves as soon as a key on the *other* half
+# goes down, so a cross-hand chord needs no 200 ms pause, while a same-hand roll
+# keeps its letter (`The`, `she`, `is` survive fast typing).  This is the one to
+# prefer.  build.sh sets it from the CHORDAL_HOLD=1 environment variable.
+#   cargo test -p miryoku-core --features chordal-hold
+chordal-hold = []
+# QMK's HOLD_ON_OTHER_KEY_PRESS: a mod-tap resolves to its hold as soon as *any*
+# key goes down, instead of waiting out TAPPING_TERM_MS.  Same as `chordal-hold`
+# without the opposite-hand rule; see `HOLD_ON_OTHER_KEY_PRESS` in src/engine.rs
+# for what that costs.  build.sh sets it from HOLD_ON_OTHER_KEY_PRESS=1.
 #   cargo test -p miryoku-core --features hold-on-other-key-press
 hold-on-other-key-press = []
 

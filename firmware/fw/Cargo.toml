@@ -15,6 +15,11 @@ right = []
 # its hold as soon as another key goes down, so a chord needs no tapping-term
 # pause.  The price is the tap letter of a home-row key the roll runs over; off
 # by default.  build.sh sets it from the HOLD_ON_OTHER_KEY_PRESS=1 env variable.
+# QMK's CHORDAL_HOLD, forwarded to the engine: a mod-tap chords only with a key
+# on the other half, so cross-hand chords are immediate and same-hand rolls keep
+# their letters.  Preferred over the flag below; with both on, this one decides
+# for same-hand keys.  build.sh sets it from the CHORDAL_HOLD=1 env variable.
+chordal-hold = ["miryoku-core/chordal-hold"]
 hold-on-other-key-press = ["miryoku-core/hold-on-other-key-press"]
 # Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
 # available and is preferred while the USB host has the device configured.

@@ -151,7 +151,11 @@ fn home_row_mod_holds_after_tapping_term() {
     assert_eq!(e.keyboard().mods & MOD_LCTRL, 0);
 }
 
-#[cfg(not(feature = "hold-on-other-key-press"))]
+// Both build flags change what happens below, so gate on neither being set.
+#[cfg(not(any(
+    feature = "hold-on-other-key-press",
+    feature = "chordal-hold"
+)))]
 #[test]
 fn fast_roll_does_not_trigger_the_modifier() {
     let mut e = new();
@@ -162,11 +166,15 @@ fn fast_roll_does_not_trigger_the_modifier() {
     assert_eq!(r[0].keys[0], 0x11); // N (shift mod-tap tap)
 }
 
-/// With the `hold-on-other-key-press` feature the same roll chords Ctrl at the
-/// press of the second key: the tapping term is not waited out.
-#[cfg(feature = "hold-on-other-key-press")]
+/// A cross-hand chord lands on the press of the second key — the tapping term is
+/// not waited out.  This is the half both `chordal-hold` and
+/// `hold-on-other-key-press` share (the roll crosses halves).
+#[cfg(any(
+    feature = "hold-on-other-key-press",
+    feature = "chordal-hold"
+))]
 #[test]
-fn hold_on_other_key_press_chords_without_waiting() {
+fn chord_resolves_without_waiting_for_the_tapping_term() {
     let mut e = new();
     press_on(&mut e, 0, Side::Left, 1, 2, true); // S = ctrl mod-tap
     let r = tap_on(&mut e, 5, Side::Right, 1, 4); // M, 5 ms later
@@ -177,6 +185,60 @@ fn hold_on_other_key_press_chords_without_waiting() {
     assert_eq!(chord.mods & MOD_LCTRL, MOD_LCTRL);
     press_on(&mut e, 20, Side::Left, 1, 2, false);
     assert_eq!(e.keyboard().mods & MOD_LCTRL, 0);
+}
+
+/// Chordal hold only: a same-hand roll is a letter, not a chord, so the
+/// home-row key keeps its tap even when the roll overlaps.
+#[cfg(feature = "chordal-hold")]
+#[test]
+fn chordal_hold_keeps_same_hand_rolls_as_taps() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 1, 2, true); // S = ctrl mod-tap
+    let r = tap_on(&mut e, 5, Side::Left, 1, 4); // G, same hand, 5 ms later
+    assert_eq!(r[0].mods, 0, "a same-hand roll must not chord Ctrl");
+    assert_eq!(r[0].keys[0], 0x0A); // G
+                                    // The mod-tap was still pending, so its release is the letter, not Ctrl+.
+    press_on(&mut e, 20, Side::Left, 1, 2, false);
+    let r = keyboard_reports(&mut e);
+    let s = r
+        .iter()
+        .find(|k| k.keys.contains(&0x16))
+
+        .expect("the S tap after the roll");
+    assert_eq!(s.mods, 0);
+    assert_eq!(e.keyboard().mods, 0);
+}
+
+/// Chordal hold still chords across the halves (the same-half rule is the only
+/// difference from `hold-on-other-key-press`).
+#[cfg(feature = "chordal-hold")]
+#[test]
+fn chordal_hold_chords_across_halves() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Right, 1, 1, true); // I = alt mod-tap, right hand
+    let r = tap_on(&mut e, 5, Side::Left, 0, 1); // W, other hand, 5 ms later
+    let chord = r
+        .iter()
+        .find(|k| k.keys.contains(&0x1A))
+        .expect("a report carrying W");
+    assert_eq!(chord.mods, 0x04, "left alt expected, got {:#04x}", chord.mods);
+}
+
+/// Neither flag touches layer-taps: the layer has to be up before the key is
+/// looked up, so it resolves on the next press even on the same hand.  Left
+/// middle thumb (`Nav`) + a left home-row key is exactly that case.
+#[cfg(any(
+    feature = "hold-on-other-key-press",
+    feature = "chordal-hold"
+))]
+#[test]
+fn interrupt_rules_never_delay_a_layer_tap() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 3, THUMB_COLS[1], true); // Nav, not ticked
+    press_on(&mut e, 5, Side::Left, 1, 0, true); // same hand, 5 ms later
+    assert_eq!(e.layer(), Layer::Nav, "the layer must be up for the lookup");
+    // `Nav`'s left home pinky is a plain GUI mod; `Base`'s is the A mod-tap.
+    assert_eq!(e.keyboard().mods, 0x08);
 }
 
 #[test]

@@ -68,8 +68,9 @@ firmware only needs the `right` feature.
 rustup target add thumbv7em-none-eabihf
 ./build.sh              # both halves -> dist/choc36-left.uf2, dist/choc36-right.uf2
 ./build.sh left         # only one half
-HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # mod-taps chord as soon as the next key
-                                       # goes down (QMK hold-on-other-key-press)
+CHORDAL_HOLD=1 ./build.sh              # home-row mods chord at once, chords only
+                                       # across the halves (QMK chordal hold)
+HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # ... with any key, same hand included
 ```
 
 Manual build:
@@ -506,10 +507,18 @@ split_map` prints the whole map.
 A hold becomes active as soon as another key is pressed, or after 200 ms
 (`TAPPING_TERM_MS`); a shorter press emits the tap key.  Home-row mods become
 active only after the tapping term, so fast typing does not produce stray
-chords.  `HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh` builds QMK's
-`hold-on-other-key-press` instead: a home-row mod resolves the moment another
-key goes down (`Ctrl+C` with no 200 ms pause), at the price of the tap letter of
-a home-row key you roll over.
+chords.  Two build flags change that (a layer hold always resolves, it has to —
+the layer must be up before the next key is looked up):
+
+| flag | behaviour |
+|---|---|
+| `CHORDAL_HOLD=1` | a home-row mod resolves as soon as a key on the **other half** goes down: `Ctrl` left + `M` right chords at once, while a same-hand roll (`The`, `she`, `is`) keeps its letter.  The one to prefer. |
+| `HOLD_ON_OTHER_KEY_PRESS=1` | the blunter QMK option, any key resolves it: chords everywhere, at the price of the tap letter of a home-row key you roll over. |
+
+Both are cargo features (`chordal-hold`, `hold-on-other-key-press`) forwarded to
+`miryoku-core`; with both set, chordal hold decides for same-hand keys.  A chord
+that needs no tap-hold at all — same-finger ones like `Ctrl+C` — goes through
+the `Nav` layer's plain mods instead.
 
 ## Differences from Miryoku (and why)
 
