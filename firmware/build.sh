@@ -6,6 +6,13 @@
 #   ./build.sh right        only the right half
 #   ./build.sh both ble     both halves with Bluetooth HID as well
 #
+# Environment:
+#   HOLD_ON_OTHER_KEY_PRESS=1   QMK's hold-on-other-key-press: a home-row mod
+#                               resolves as soon as another key goes down, so
+#                               Ctrl+C chords without the 200 ms tapping-term
+#                               wait (costs the tap letter of a rolled-over
+#                               home-row key; see core/src/engine.rs).
+#
 # Output:
 #   dist/choc36-<half>.uf2       USB HID
 #   dist/choc36-<half>-ble.uf2   USB HID + BLE HID
@@ -27,6 +34,17 @@ ELF="$root/target/$target/release/choc36-fw"
 objcopy=arm-none-eabi-objcopy
 command -v "$objcopy" >/dev/null 2>&1 || objcopy=llvm-objcopy
 
+# Optional engine feature, from the environment (see the header).
+hokp=""
+case "${HOLD_ON_OTHER_KEY_PRESS:-0}" in
+    1 | yes | true | on) hokp="hold-on-other-key-press" ;;
+    0 | no | false | off | "") ;;
+    *)
+        echo "HOLD_ON_OTHER_KEY_PRESS: expected 0 or 1, got '$HOLD_ON_OTHER_KEY_PRESS'" >&2
+        exit 2
+        ;;
+esac
+
 build_half() {
     half=$1
     feature=""
@@ -36,8 +54,9 @@ build_half() {
         feature="${feature:+$feature,}ble"
         suffix="-ble"
     fi
+    [ -n "$hokp" ] && feature="${feature:+$feature,}$hokp"
 
-    echo "==> building $half half${suffix}"
+    echo "==> building $half half${suffix}${hokp:+ (hold-on-other-key-press)}"
     ( cd fw && cargo build --release ${feature:+--features "$feature"} )
 
     bin="$out/choc36-$half$suffix.bin"

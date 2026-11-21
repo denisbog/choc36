@@ -68,6 +68,8 @@ firmware only needs the `right` feature.
 rustup target add thumbv7em-none-eabihf
 ./build.sh              # both halves -> dist/choc36-left.uf2, dist/choc36-right.uf2
 ./build.sh left         # only one half
+HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # mod-taps chord as soon as the next key
+                                       # goes down (QMK hold-on-other-key-press)
 ```
 
 Manual build:
@@ -504,7 +506,10 @@ split_map` prints the whole map.
 A hold becomes active as soon as another key is pressed, or after 200 ms
 (`TAPPING_TERM_MS`); a shorter press emits the tap key.  Home-row mods become
 active only after the tapping term, so fast typing does not produce stray
-chords (`PERMISSIVE_HOLD` in `core/src/engine.rs` flips that).
+chords.  `HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh` builds QMK's
+`hold-on-other-key-press` instead: a home-row mod resolves the moment another
+key goes down (`Ctrl+C` with no 200 ms pause), at the price of the tap letter of
+a home-row key you roll over.
 
 ## Differences from Miryoku (and why)
 

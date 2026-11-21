@@ -5,5 +5,14 @@ edition = "2021"
 description = "Miryoku keymap engine for the 3x5+3 split Choc keyboard (no_std, no_std deps)"
 license = "MIT OR Apache-2.0"
 
+[features]
+# QMK's HOLD_ON_OTHER_KEY_PRESS: a mod-tap resolves to its hold as soon as
+# another key goes down, instead of waiting out TAPPING_TERM_MS, so a chord like
+# Ctrl+C needs no 200 ms pause.  See `HOLD_ON_OTHER_KEY_PRESS` in src/engine.rs
+# for the cost.  The firmware forwards it as `hold-on-other-key-press` too, and
+# build.sh sets it from the HOLD_ON_OTHER_KEY_PRESS=1 environment variable.
+#   cargo test -p miryoku-core --features hold-on-other-key-press
+hold-on-other-key-press = []
+
 [lib]
 path = "src/lib.rs"

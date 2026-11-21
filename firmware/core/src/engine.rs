@@ -9,11 +9,13 @@
 //! * a layer-tap becomes a **hold** as soon as another key is pressed, or when
 //!   it is held for [`TAPPING_TERM_MS`]; if it is released earlier it emits the
 //!   tap key.
-//! * a mod-tap becomes a **hold** only when it is held for [`TAPPING_TERM_MS`].
-//!   Interrupting it does *not* trigger the modifier, which is what keeps fast
-//!   typing from producing stray shift/ctrl chords (QMK's default, i.e.
-//!   `PERMISSIVE_HOLD` off).  Set [`PERMISSIVE_HOLD`] to `true` for the other
-//!   behaviour.
+//! * a mod-tap becomes a **hold** when it is held for [`TAPPING_TERM_MS`], and,
+//!   with the `hold-on-other-key-press` cargo feature (QMK's option of the same
+//!   name, [`HOLD_ON_OTHER_KEY_PRESS`]), as soon as another key is pressed —
+//!   so `Ctrl`+`C` chords without waiting for the term.  Without the feature,
+//!   interrupting a mod-tap does *not* trigger the modifier, which is what
+//!   keeps fast typing from swallowing the letter (QMK's default: a resolved
+//!   mod-tap never emits its tap).
 
 use crate::action::{Action, MouseAction};
 use crate::keymap::{self, Layer, Side, COLS, NKEYS};
@@ -22,8 +24,16 @@ use crate::report::{ConsumerReport, KeyboardReport, MouseReport, Report};
 /// How long a dual-function key must be held to become a hold, in ms.
 pub const TAPPING_TERM_MS: u32 = 200;
 
-/// If true, pressing another key while a mod-tap is held also triggers the hold.
-pub const PERMISSIVE_HOLD: bool = false;
+/// If true, a mod-tap becomes its hold as soon as another key goes down,
+/// without waiting out [`TAPPING_TERM_MS`] — QMK's `HOLD_ON_OTHER_KEY_PRESS`.
+/// (QMK's `PERMISSIVE_HOLD` is the weaker variant: it only fires once the
+/// interrupting key has been *released*, and applies the modifier retroactively.)
+///
+/// Set at build time, never at runtime: `cargo build --release --features
+/// hold-on-other-key-press`, or `HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh`.  Off by
+/// default: a mod-tap that resolves to a hold never emits its tap letter, so a
+/// fast roll over a home-row key loses that letter.
+pub const HOLD_ON_OTHER_KEY_PRESS: bool = cfg!(feature = "hold-on-other-key-press");
 
 /// Mouse movement per report, and how often movement repeats while held.
 pub const MOUSE_STEP: i8 = 6;
@@ -250,7 +260,7 @@ impl Engine {
                 }
             }
         }
-        if PERMISSIVE_HOLD {
+        if HOLD_ON_OTHER_KEY_PRESS {
             for i in 0..SLOTS {
                 if i != idx && matches!(self.keys[i], KeyState::Pending { .. }) {
                     self.resolve_hold(now_ms, i);

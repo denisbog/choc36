@@ -11,6 +11,11 @@ license = "MIT OR Apache-2.0"
 default = ["usb-log"]
 # Build the right half.  The default is the left half.
 right = []
+# QMK's HOLD_ON_OTHER_KEY_PRESS, forwarded to the engine: a mod-tap resolves to
+# its hold as soon as another key goes down, so a chord needs no tapping-term
+# pause.  The price is the tap letter of a home-row key the roll runs over; off
+# by default.  build.sh sets it from the HOLD_ON_OTHER_KEY_PRESS=1 env variable.
+hold-on-other-key-press = ["miryoku-core/hold-on-other-key-press"]
 # Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
 # available and is preferred while the USB host has the device configured.
 ble = [

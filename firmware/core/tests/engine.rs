@@ -151,6 +151,7 @@ fn home_row_mod_holds_after_tapping_term() {
     assert_eq!(e.keyboard().mods & MOD_LCTRL, 0);
 }
 
+#[cfg(not(feature = "hold-on-other-key-press"))]
 #[test]
 fn fast_roll_does_not_trigger_the_modifier() {
     let mut e = new();
@@ -159,6 +160,23 @@ fn fast_roll_does_not_trigger_the_modifier() {
     let r = tap_on(&mut e, 50, Side::Right, 1, 3);
     assert_eq!(r[0].mods & MOD_LCTRL, 0, "fast roll must not chord Ctrl");
     assert_eq!(r[0].keys[0], 0x11); // N (shift mod-tap tap)
+}
+
+/// With the `hold-on-other-key-press` feature the same roll chords Ctrl at the
+/// press of the second key: the tapping term is not waited out.
+#[cfg(feature = "hold-on-other-key-press")]
+#[test]
+fn hold_on_other_key_press_chords_without_waiting() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 1, 2, true); // S = ctrl mod-tap
+    let r = tap_on(&mut e, 5, Side::Right, 1, 4); // M, 5 ms later
+    let chord = r
+        .iter()
+        .find(|k| k.keys.contains(&0x10))
+        .expect("a report carrying M");
+    assert_eq!(chord.mods & MOD_LCTRL, MOD_LCTRL);
+    press_on(&mut e, 20, Side::Left, 1, 2, false);
+    assert_eq!(e.keyboard().mods & MOD_LCTRL, 0);
 }
 
 #[test]
