@@ -89,6 +89,15 @@ pub fn sleeping() -> bool {
     SLEEP_REQUESTED.load(Ordering::Acquire)
 }
 
+/// Park this task for ever, still yielding to the executor.
+///
+/// `core::future::pending()` needs its return type spelled out; this lets a
+/// `select` arm that is about to stop the half type-check as the value the other
+/// arms produce.
+async fn park<T>() -> T {
+    core::future::pending::<T>().await
+}
+
 /// Resolve once the half is being put to sleep; used as an extra arm in the
 /// `select`s below so a sleeping half never has to wait for a connection event.
 ///
@@ -603,23 +612,34 @@ pub async fn run(
         if crate::power::light_sleeping() {
             crate::power::wait_until_awake().await;
         }
-        use embassy_futures::select::Either;
-        let conn = match embassy_futures::select::select(
+        // The advertising set has to be gone before `power::stop_bluetooth`
+        // calls `sdc_disable` (a live set makes it refuse), which is why the
+        // deep-sleep request is a third arm here: without it a half that is only
+        // advertising keeps its advertiser running all the way into System OFF.
+        use embassy_futures::select::Either3;
+        let conn = match embassy_futures::select::select3(
             advertise(name, &mut peripheral, &server),
             crate::power::wait_until_asleep(),
+            wait_for_sleep(),
         )
         .await
         {
-            Either::First(Ok(conn)) => conn,
-            Either::First(Err(_e)) => {
+            Either3::First(Ok(conn)) => conn,
+            Either3::First(Err(_e)) => {
                 warn!("BLE: advertising failed");
                 Timer::after_millis(500).await;
                 continue;
             }
             // Dropping the advertiser stops advertising.
-            Either::Second(()) => {
+            Either3::Second(()) => {
                 info!("BLE: light sleep, advertising paused");
                 continue;
+            }
+            // System OFF follows in milliseconds: drop the advertiser and park
+            // (yield, do not spin -- the keyboard task still has to run).
+            Either3::Third(()) => {
+                info!("BLE: sleeping, advertising stopped");
+                park().await
             }
         };
         info!("BLE: connected");
@@ -1086,8 +1106,19 @@ async fn split_central_task(
         };
 
         let mut central = stack.central();
-        match central.connect(&config).await {
-            Ok(conn) => {
+        // The scan is the other long procedure that keeps the controller busy,
+        // and a busy controller is what makes `power::stop_bluetooth`'s
+        // `sdc_disable` refuse -- i.e. what leaves the half in System OFF with a
+        // wake-up that does not work.  So the sleep request is an arm here too;
+        // dropping the future abandons the scan, and the tail of this loop parks
+        // when `sleeping()` is set.
+        use embassy_futures::select::{select, Either};
+        let connect = match select(central.connect(&config), wait_for_sleep()).await {
+            Either::First(result) => Some(result),
+            Either::Second(()) => None,
+        };
+        match connect {
+            Some(Ok(conn)) => {
                 reported_down = false;
                 if encrypt_split_link(&conn).await {
                     unencrypted = 0;
@@ -1104,7 +1135,7 @@ async fn split_central_task(
                 }
                 conn.disconnect();
             }
-            Err(_) => {
+            Some(Err(_)) => {
                 // The other half is off, busy or out of range: nothing to link to.
                 // once per outage instead of every retry.
                 if !reported_down {
@@ -1112,6 +1143,9 @@ async fn split_central_task(
                     info!("BLE: split peer not reachable, this half is on its own");
                 }
             }
+            // System OFF is imminent: the scan is abandoned and the park at the
+            // bottom of this loop takes over.
+            None => info!("BLE: split scan abandoned for sleep"),
         }
         SPLIT_UP.store(false, Ordering::Release);
         PEER_KEYS.store(0, Ordering::Release);

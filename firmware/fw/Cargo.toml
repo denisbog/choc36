@@ -38,6 +38,15 @@ ble = [
 #   defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw \
 #       serial --path /dev/ttyACM1
 usb-log = []
+# Test-only: shorten the idle timers from 2 min + 10 min to 15 s + 45 s, so a
+# sleep/wake cycle can be reproduced without a twelve-minute wait
+# (`./build.sh both ble` with FEATURES=fast-sleep).  Never ship an image built
+# with this: a keyboard that sleeps a minute into a pause is unusable.
+fast-sleep = []
+# Test-only: `power::SLEEP_ON_USB = true`, i.e. the idle timers run even with the
+# cable in.  This is what makes the sleep/wake path observable over USB; without
+# it a wired half never sleeps and the log dies with the half.
+sleep-on-usb = []
 # defmt logging over RTT instead (probe-rs).  Mutually exclusive with `usb-log`.
 rtt-log = ["dep:defmt-rtt"]
 

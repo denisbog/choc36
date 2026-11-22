@@ -343,16 +343,24 @@ Details worth knowing:
   clamped pin) are ignored and the log says
   `battery voltage unreadable ... cutoff disabled`.  The keyboard never shuts
   down because of a bogus measurement.
-* **Wake-up**: System OFF cannot be woken by USB (the nRF52840 only wakes on
-  the GPIO `DETECT` signal, NFC or reset), so pressing a key is what brings the
-  board back.  The matrix is re-armed by `power::arm_key_wakeup` (columns as
-  pulled-up inputs with `SENSE=LOW`, rows driven low), which makes any key do it
-  — the naive columns-up/rows-down arrangement only reaches ~1.9 V on the
-  column and is inside the undefined input band.  On wake the firmware boots
-  normally, re-measures, and goes straight back to sleep if the cell is still
-  empty; if USB was plugged in meanwhile the charge rail reads high and it stays
-  on.  Both stages of the [idle sleep](#idle-sleep-light-2-min-then-deep-10-min)
-  below use the same arming and parking code.
+* **Wake-up**: a key press is the primary source — the matrix is re-armed by
+  `power::arm_key_wakeup` (columns as pulled-up inputs with `SENSE=LOW`, rows
+  driven low), which makes any key pull a column low and assert `DETECT`; the
+  naive columns-up/rows-down arrangement only reaches ~1.9 V on the column and
+  is inside the undefined input band.  `DETECT` is *level triggered and
+  latched*, so the arming must not happen with a key already held (the wake-up
+  would be spent before the core stops): `power::sleep` re-checks the matrix
+  with the arming in place and refuses to power down, `battery::cutoff` logs
+  the held key and shuts down anyway.  `power::system_off` otherwise writes
+  nothing but `GPREGRET2` and the `SYSTEMOFF` task: a VBUS wake does exist on
+  the nRF52840 (`POWER`'s detector, `RESETREAS.VBUS`), but arming it through
+  `POWER.INTENSET` is **not** done here — an attempt at it was in the image
+  after which both halves stopped waking, so it stays out until it can be
+  tested on its own.  On wake the firmware boots normally, re-measures, and
+  goes straight back to sleep if the cell is still empty; if USB was plugged in
+  meanwhile the charge rail reads high and it stays on.  Both stages of the
+  [idle sleep](#idle-sleep-light-2-min-then-deep-10-min) below use the same
+  arming and parking code.
 * The cutoff is skipped while the reading is above `RECOVER_MV`, which is the
   normal case on USB, so a half on a charger is never cut off.
 
@@ -370,7 +378,7 @@ one does not:
 | stage | when | what stops | what a key press costs |
 |---|---|---|---|
 | **light sleep** | 2 min without a key change (`LIGHT_SLEEP_AFTER_MS`), never while VBUS is present (the charge gauge needs the scan loop) | matrix scan, LED, BLE advertising (when unlinked), the split-link retry | nothing: the scan resumes in a few ms and **the key is typed** |
-| **deep sleep** | 10 more min in light sleep (`DEEP_SLEEP_AFTER_MS`), i.e. 12 min idle | everything: System OFF, ~1.5 µA | a full boot (~0.3–1 s), and the waking press is swallowed |
+| **deep sleep** | 10 more min in light sleep (`DEEP_SLEEP_AFTER_MS`), i.e. 12 min idle | everything: System OFF, ~1.5 µA | a full boot (~0.3–1 s), and the waking press is swallowed (a cable in the socket works too: VBUS wake) |
 
 **Light sleep** keeps RAM, the layer stack, USB and any live link.  The matrix
 is re-armed for passive sensing (columns pulled up with `SENSE=LOW`, rows driven
@@ -383,21 +391,61 @@ the one that types.  Cost: the executor's own timers, ~3 µA with nothing
 linked, more if a BLE link is up (the radio still has 15–30 ms connection
 events).
 
-**Deep sleep** is the previous behaviour, unchanged: release everything the
-engine holds (`release_hand`, both hands in split mode), let the releases out,
-tear the BLE link down with an `LE.Disconnect`, drop the USB pull-up, stamp
-`GPREGRET2` and enter System OFF.  A key press then boots the firmware from the
-top: bond restored from flash, USB re-enumerated, advertising again.  Nothing is
-retained: layers start at `Base` and the BLE host has to reconnect.
+**Deep sleep**: release everything the engine holds (`release_hand`, both hands
+in split mode), let the releases out, close **every** link (host *and* split —
+`ble::request_sleep` is issued unconditionally and the loop waits for both
+`CONNECTED` and `SPLIT_UP` to clear), drop the advertising set, shut the radio
+down, drop the USB pull-up, arm the key wake-up, stamp `GPREGRET2` and enter
+System OFF.  A key press then boots the firmware from the top: bond restored
+from flash, USB re-enumerated, advertising again.  Nothing is retained: layers
+start at `Base` and the BLE host has to reconnect.
+
+**The radio has to be shut down before `SYSTEMOFF`**, and that was a real bug
+(full write-up, with Nordic's references: [`docs/system-off-wake.md`](docs/system-off-wake.md)):
+with the SoftDevice Controller/MPSL still enabled, the nRF52840 sometimes does
+not wake from System OFF on `DETECT` at all (Nordic's fix is `sdc_disable` +
+`mpsl_uninit` first, which is also what `Drop for MultiprotocolServiceLayer`
+does).  The controller keeps the radio, `TIMER0`, `RTC0` and the clock request
+alive, so which of them happens to be mid-flight when the core stops decides
+the outcome — random, and almost always the **left** half, because the left half
+is the split central: it holds an outgoing link and runs an 8 s scan every 3 s,
+and the old teardown only closed links when the *host* link was up, so the split
+link (and its radio) was guaranteed to be live.  Symptom: the half goes dark and
+no key press brings it back, only a reset.  `power::sleep` now logs the hand-off
+before the point of no return:
+
+```
+power: controller disabled, MPSL goes down next          # sdc_disable() == 0
+power: sdc_disable failed (<code>): … wake-up is unproven # a role was still live
+```
+
+`disable_controller()` runs while the host can still read the log (followed by a
+20 ms flush); `stop_bluetooth()` (`mpsl_uninit`) runs with interrupts masked,
+because MPSL's handlers (`RADIO`, `TIMER0`, `RTC0`, `CLOCK_POWER`) are still in
+the vector table.  Nothing may touch the stack after that, which is why `sleep()`
+and `battery::cutoff()` are past every `await` at that point.
 
 What counts as activity: a debounced matrix change on this half *or* on the
 split peer.  Neither stage is entered while a key or a mouse button is down
 (both arm the level-triggered `DETECT`, which would wake the half straight
 back), and a half with **VBUS present never sleeps**: the status LED is showing
 the charge level then, and the scan loop is what animates it, so sleeping would
-freeze the gauge two minutes after plugging in.  VBus cannot wake an nRF52840, so
-this also means a wired half stays reachable.  (`power::SLEEP_ON_USB` is the old
-knob for that decision; it is now `false` and unused, kept as documentation.)
+freeze the gauge two minutes after plugging in, and a wired half stays
+reachable.  (`power::SLEEP_ON_USB` is the old knob for that decision; it is now
+`false` and unused, kept as documentation.)
+
+**`DETECT` is a latch, not an edge.**  Arming the wake-up while a column is
+already low spends it: the half boots straight back out of System OFF (or, if
+the latch never drops, never answers a key again — it looks like "went to deep
+sleep without enabling the wake-up events").  The last matrix check before
+System OFF was a second and a half old (BLE teardown plus the white pulse) and
+the matrix is not scanned meanwhile, so `power::sleep` arms first and then reads
+the pin levels, returning `false` instead of powering down when anything is
+still low; the scan loop logs `staying awake: a key is down at power-down time`
+and carries on.  That check is **reads only** — the pin configuration and the
+`EVENTS_PORT` clear that System OFF inherits are exactly the ones that were
+there before — because an extra write to the wake path is precisely what this
+firmware cannot afford to get wrong.
 
 Log, in order:
 
@@ -416,12 +464,28 @@ and the boot after a deep sleep says why it is running — `woke from deep sleep
 (the key press booted the half, it did not type)` or `woke from the battery
 cutoff: check the cell before trusting it`, from `GPREGRET2` (RAM does not
 survive System OFF; `GPREGRET` is the UF2 bootloader's `0x57`).  Without that
-line it was a power-up or a reflash.
+line it was a power-up or a reflash.  Every boot also logs `reset reason
+0x…`, the raw `RESETREAS`: bit 16 means it came back from System OFF through
+`DETECT` (a key), bit 26 through VBUS (the cable).  That is how a half that
+"did not wake" is told apart from one that woke and then died.
 
-To try it without waiting: drop `LIGHT_SLEEP_AFTER_MS` / `DEEP_SLEEP_AFTER_MS`
-to e.g. `15_000` / `45_000`, flash, stop typing, and watch the LED go dark, the
-advertisement stop (`bluetoothctl scan on` no longer shows the half) and — after
-the second timeout — the USB device disappear.
+To try it without waiting, build with the test-only `fast-sleep` feature, which
+drops the timers to 15 s / 45 s (`LIGHT_SLEEP_AFTER_MS` / `DEEP_SLEEP_AFTER_MS`):
+
+```sh
+cd firmware && FEATURES=fast-sleep ./build.sh both ble   # dist/choc36-*-ble.uf2
+```
+
+Add `sleep-on-usb` (`FEATURES=fast-sleep,sleep-on-usb`) and the half sleeps even
+with the cable in, which is the only way to watch a whole cycle in
+`defmt-print` — a wired half otherwise never sleeps, and the cable that carries
+the log is what keeps it awake.  The half really does enter System OFF then, so
+it comes back by a key press (or the reset button), not by the host.
+
+Then flash, stop typing, and watch the LED go dark, the advertisement stop
+(`bluetoothctl scan on` no longer shows the half) and — after the second timeout
+— the USB device disappear.  Never ship that image: a keyboard that sleeps a
+minute into a pause is unusable.
 
 Verified on both halves (2025-11-14): the light stage enters and reports, the
 advertisement stops, and the deep stage reproduces the earlier behaviour

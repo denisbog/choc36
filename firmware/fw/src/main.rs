@@ -711,7 +711,12 @@ async fn main(_spawner: Spawner) {
             // would freeze at whatever it was two minutes after plugging in.
             // The cost is an awake half on host power, which is what a cable
             // means anyway; on battery (`!vbus`) the idle timers run as before.
-            if idle_ms >= power::LIGHT_SLEEP_AFTER_MS && !any_down && !vbus {
+            // `power::SLEEP_ON_USB` is false except in the test-only
+            // `sleep-on-usb` build, where it is the only way to watch the sleep
+            // path at all: a wired half never sleeps, so the cable that carries
+            // the log also keeps the half awake.
+            let may_sleep = !vbus || power::SLEEP_ON_USB;
+            if idle_ms >= power::LIGHT_SLEEP_AFTER_MS && !any_down && may_sleep {
                 // Going to sleep: white, fading out (300/200/100 ms) -- the fade
                 // *is* the message, so this one blocks; the scan loop parks next
                 // and nothing would animate it.  Suppressed on a weak cell: white
@@ -789,17 +794,29 @@ async fn main(_spawner: Spawner) {
                     last_key_ms = now_ms;
                     continue;
                 }
+                // Ask Bluetooth to close *everything*, not just the host link:
+                // the left half is the split central, so it also holds an
+                // outgoing link (or is mid scan) that the host link has nothing
+                // to do with.  A controller that is still busy when System OFF
+                // starts is what makes the wake-up fail at random.
                 #[cfg(feature = "ble")]
-                if ble_up {
+                {
                     ble::request_sleep();
-                    for _ in 0..30 {
-                        if !ble::CONNECTED.load(Ordering::Relaxed) {
+                    // Bounded: a stuck link must not keep the half awake for
+                    // ever, and `power::stop_bluetooth` reports what it could not
+                    // shut down.
+                    for _ in 0..150 {
+                        let link = ble::CONNECTED.load(Ordering::Relaxed);
+                        let split = ble::SPLIT_UP.load(Ordering::Relaxed);
+                        if !link && !split {
                             break;
                         }
                         Timer::after(Duration::from_millis(10)).await;
                     }
-                    // Give the controller time to transmit the terminate PDU.
-                    Timer::after(Duration::from_millis(150)).await;
+                    // Give the controller time to transmit the terminate PDUs and
+                    // to tear the advertising set down (`ble::run` parks on the
+                    // sleep request).
+                    Timer::after(Duration::from_millis(200)).await;
                 }
                 // White, one long pulse: the half is powering down for real and
                 // the next key press boots it from the top.  The links are closed
@@ -809,7 +826,15 @@ async fn main(_spawner: Spawner) {
                     seq: &[1000],
                 })
                 .await;
-                power::sleep().await; // never returns
+                // The matrix is not scanned while that pulse plays, so `sleep`
+                // arms the wake-up and looks once more itself, and comes back
+                // (rather than powering down) when a key is down after all: a
+                // `DETECT` spent on a held key is a half that no key can wake.
+                if !power::sleep().await {
+                    info!("staying awake: a key is down at power-down time");
+                    last_key_ms = start.elapsed().as_millis() as u32;
+                    continue;
+                }
             }
             Timer::after(Duration::from_millis(SCAN_PERIOD_MS)).await;
         }

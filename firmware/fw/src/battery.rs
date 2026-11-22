@@ -387,10 +387,16 @@ impl Monitor {
 
 /// Arm "any key wakes the chip", then enter System OFF.  Never returns.
 ///
-/// System OFF wake sources on the nRF52840 are the GPIO `DETECT` signal, the
-/// NFC field and reset -- USB VBus is *not* one, so the board also needs a key
-/// press after a cutoff.  With USB plugged in the charger keeps charging while
-/// the MCU sleeps, so one key press a few seconds later brings it back.
+/// System OFF wake sources on the nRF52840 are the GPIO `DETECT` signal, the NFC
+/// field, VBUS rising into range (`POWER`'s detector, *not* armed by this
+/// firmware yet) and reset, so a key press is what brings the board back.  With
+/// USB plugged in the charger keeps charging while the MCU sleeps, so one key
+/// press a few seconds later is enough.
+///
+/// Unlike [`crate::power::sleep`] this cannot refuse: the cell is empty.  A key
+/// that is down right now keeps its column low, which is what arms `DETECT`, so
+/// the half wakes as soon as that key is released and pressed again -- the log
+/// says so instead of pretending the wake-up is ready.
 pub fn cutoff() -> ! {
     let mv = millivolts().unwrap_or(0);
     warn!(
@@ -400,7 +406,28 @@ pub fn cutoff() -> ! {
 
     // Let the host see a disconnect instead of a device that never answers.
     crate::power::detach_usb();
-    crate::power::arm_key_wakeup();
+    // A link may still be up here (the cutoff fires from the scan loop), and
+    // leaving the controller enabled is what makes System OFF sometimes never
+    // wake again -- so stop it, with interrupts masked, and do not touch the
+    // stack afterwards.
+    let sdc = crate::power::disable_controller();
+    if sdc != 0 {
+        // Nothing can be done here (the cell is empty), but a role that was still
+        // live means this half may not answer a key again.
+        warn!("a Bluetooth role was still live ({}): the wake-up may not work", sdc);
+    }
+    cortex_m::interrupt::disable();
+    crate::power::stop_bluetooth();
+    // Nothing can be done about a key that is down here (the cell is empty), but
+    // its column is exactly what keeps `DETECT` asserted, so the log is the only
+    // actionable thing: the half wakes when that key is released and pressed.
+    let low = crate::power::arm_key_wakeup();
+    if low != 0 {
+        warn!(
+            "a key is down (columns {:02x}): release it and press again to wake the half",
+            low
+        );
+    }
     crate::power::system_off(crate::power::WAKE_CUTOFF);
 }
 

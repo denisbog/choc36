@@ -15,10 +15,16 @@
 //!
 //! ## Waking
 //!
-//! System OFF stops the core and every peripheral; on the nRF52840 only the GPIO
-//! `DETECT` signal, the NFC field and the reset pin bring it back.  **USB VBus is
-//! not a wake source**, so the cable cannot be what wakes a sleeping half —
-//! [`arm_key_wakeup`] makes any key press do it.
+//! System OFF stops the core and every peripheral.  On the nRF52840 the GPIO
+//! `DETECT` signal, the NFC field, VBUS rising into range (not armed here — see
+//! [`system_off`]) and the reset pin bring it back; [`arm_key_wakeup`] is what
+//! makes any key press do it.
+//!
+//! `DETECT` is **level** triggered and latched: a key that is already down when
+//! the wake-up is armed spends it before the core has stopped, and the half can
+//! then sit in System OFF with nothing left to wake it.  That is the whole
+//! reason [`sleep`] looks at the matrix once more with the arming in place and
+//! refuses to power down instead of trusting a check that is a second old.
 //!
 //! A wake is a plain reset, i.e. this firmware boots from the top: the bond is
 //! restored from flash, USB enumerates again and the half advertises again.  Two
@@ -32,7 +38,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use defmt::info;
+use defmt::{info, warn};
 use embassy_futures::select::{select, Either};
 use embassy_nrf::pac;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -42,12 +48,19 @@ use embassy_time::{Duration, Instant, Timer};
 use pac::interrupt;
 
 /// No key press for this long and the half enters the **light sleep**: two
-/// minutes.
+/// minutes (15 s with the `fast-sleep` test feature).
+#[cfg(not(feature = "fast-sleep"))]
 pub const LIGHT_SLEEP_AFTER_MS: u32 = 2 * 60 * 1000;
+#[cfg(feature = "fast-sleep")]
+pub const LIGHT_SLEEP_AFTER_MS: u32 = 15 * 1000;
 
 /// How long a light sleep may last without a key before the half powers down
-/// for real: ten minutes, i.e. twelve minutes idle in total.
+/// for real: ten minutes, i.e. twelve minutes idle in total (45 s with the
+/// `fast-sleep` test feature).
+#[cfg(not(feature = "fast-sleep"))]
 pub const DEEP_SLEEP_AFTER_MS: u32 = 10 * 60 * 1000;
+#[cfg(feature = "fast-sleep")]
+pub const DEEP_SLEEP_AFTER_MS: u32 = 45 * 1000;
 
 /// Sleep while a cable is in?
 ///
@@ -59,9 +72,14 @@ pub const DEEP_SLEEP_AFTER_MS: u32 = 10 * 60 * 1000;
 /// matter on battery, where they run as before (`LIGHT_SLEEP_AFTER_MS` and
 /// `DEEP_SLEEP_AFTER_MS`, timed from the last key press).
 ///
-/// A half that must sleep on a cable for a logging or flashing session can set
-/// this back to `true` and use it in the sleep condition in `main.rs`.
-#[allow(dead_code)]
+/// Otherwise the idle timers only run on battery (`!vbus` in `main.rs`), which
+/// also means the sleep path cannot be watched over the cable at all.  The
+/// test-only `sleep-on-usb` feature turns this back on so a half sleeps with
+/// the cable in and `defmt-print` can follow the whole cycle -- never ship an
+/// image built with it, since a wired half that parks takes the log with it.
+#[cfg(feature = "sleep-on-usb")]
+pub const SLEEP_ON_USB: bool = true;
+#[cfg(not(feature = "sleep-on-usb"))]
 pub const SLEEP_ON_USB: bool = false;
 
 /// Why the MCU was parked, kept in `GPREGRET2` across the System OFF.
@@ -73,17 +91,84 @@ pub const SLEEP_ON_USB: bool = false;
 pub const WAKE_DEEP_SLEEP: u8 = 0xA5;
 pub const WAKE_CUTOFF: u8 = 0xC7;
 
-/// Put the MCU into System OFF; any key press boots it again.  Never returns.
+/// Put the MCU into System OFF; any key press boots it again.
 ///
 /// Callers make sure nothing is held down and that the host has been told about
 /// the releases first — see the sleep block in `main.rs` and
 /// [`crate::battery::cutoff`].
-pub async fn sleep() -> ! {
+///
+/// Returns `false`, with the matrix handed back and the half still running, when
+/// a key is down at the moment the wake-up is armed: `DETECT` is level triggered
+/// and latched, so arming it on a column that is already low spends the wake-up
+/// before the core has stopped — the half can then sleep with nothing left to
+/// wake it, which looks exactly like "went to deep sleep without enabling the
+/// events".  The caller must keep scanning; the press is typed normally.
+///
+/// Otherwise never returns.
+pub async fn sleep() -> bool {
     // Let the log frame reach the host before the USB device goes away.
     info!("deep sleep: System OFF, the next key press boots the half again");
     Timer::after(Duration::from_millis(10)).await;
+
+    // The caller's last look at the matrix is a second and a half old by now
+    // (BLE teardown, the white pulse) and nothing scans in between, so this is
+    // the only authoritative check — and it is taken *with the wake-up armed*,
+    // i.e. in exactly the state System OFF is about to inherit.
+    let low = arm_key_wakeup();
+    if low != 0 {
+        pac::GPIOTE.events_port(0).write_value(0);
+        restore_matrix();
+        // Log the evidence, not just the verdict: which column is low says
+        // whether it is a key (a matrix column) or something else pulling the
+        // pin, and `PIN_CNF` says whether the pull-up/sense arming survived.
+        warn!(
+            "a key is down as the half powers down: columns {:02x}, P0.IN {:08x}, cnf {:08x} {:08x} {:08x} {:08x} {:08x}: staying awake instead",
+            low,
+            pac::P0.in_().read().0,
+            pac::P0.pin_cnf(COL_PINS_P0[0]).read().0,
+            pac::P0.pin_cnf(COL_PINS_P0[1]).read().0,
+            pac::P0.pin_cnf(COL_PINS_P0[2]).read().0,
+            pac::P0.pin_cnf(COL_PINS_P0[3]).read().0,
+            pac::P0.pin_cnf(COL_PINS_P0[4]).read().0,
+        );
+        return false;
+    }
+    pac::GPIOTE.events_port(0).write_value(0);
+    if columns_low_mask() != 0 {
+        restore_matrix();
+        warn!("a key went down while arming the wake-up: staying awake instead");
+        return false;
+    }
+    // Stop the controller here, while the host can still read the log: a
+    // non-zero return means a role was live and this half is the kind that does
+    // not wake again.  MPSL stays up for these 20 ms on purpose (that is the
+    // order Nordic's `bt_disable` uses, and it lets the line get out).
+    let sdc = disable_controller();
+    if sdc == 0 {
+        info!("power: controller disabled, MPSL goes down next");
+    } else {
+        warn!(
+            "power: sdc_disable failed ({}): a role was still live, this half's System OFF wake-up is unproven",
+            sdc
+        );
+    }
+    Timer::after(Duration::from_millis(20)).await;
+
     detach_usb();
-    arm_key_wakeup();
+    // Past every `await` and past the last path that returns, so from here the
+    // only ways out are System OFF or a reset.  Masking interrupts is what makes
+    // uninitializing MPSL safe: its handlers are still in the vector table.
+    cortex_m::interrupt::disable();
+    stop_bluetooth();
+    // Re-arm after the stack is gone (`mpsl_uninit` releases its peripherals) and
+    // check the result: this is the last state the chip keeps, so it is set last.
+    if arm_key_wakeup() != 0 {
+        // A key came down in the microseconds since the check above and the radio
+        // is already gone, so the half cannot go back to being a keyboard: reset
+        // and let it boot (`sys_reset` leaves no state, and the press is typed).
+        warn!("a key is down after the radio stopped: resetting instead of System OFF");
+        cortex_m::peripheral::SCB::sys_reset()
+    }
     system_off(WAKE_DEEP_SLEEP);
 }
 
@@ -165,7 +250,9 @@ pub async fn light_sleep() -> LightExit {
     LIGHT_SLEEPING.store(true, Ordering::Release);
 
     let entered = Instant::now();
-    arm_key_wakeup();
+    // Whether a key is down is read again below (`low_at_entry`), after the port
+    // event latch and the interrupt are set up, so the mask is not needed here.
+    let _ = arm_key_wakeup();
     // A key that went down while the pins were being re-armed has already
     // latched the port event: do not throw that away.
     let pressed_early = pac::GPIOTE.events_port(0).read() != 0;
@@ -279,6 +366,15 @@ unsafe fn GPIOTE() {
 /// Call once, early in `main`, while the boot log can still reach the host: a
 /// half that was asleep and came back looks exactly like a fresh one otherwise.
 pub fn log_wake_reason() {
+    // What kind of reset this is, before anything else: bit 16 (`OFF`) is "came
+    // back from System OFF through `DETECT`" (a key), bit 26 (`VBUS`) is "came
+    // back through the cable".  `GPREGRET2` cannot answer that when a debugger
+    // reset wiped it, and "it never woke" against "it woke and then died" is
+    // exactly the question a half that looks dead raises.
+    info!(
+        "reset reason {:08x} (bit 16: System OFF wake by DETECT, bit 26: by VBUS)",
+        pac::POWER.resetreas().read().0
+    );
     let reason = pac::POWER.gpregret2().read().gpregret();
     if reason == 0 {
         return; // power-up or reflash: nothing to report
@@ -294,6 +390,52 @@ pub fn log_wake_reason() {
     }
 }
 
+/// Disable the SoftDevice Controller (stop every radio role it has left).
+///
+/// This is the first half of the fix for "the half sometimes never wakes again":
+/// entering System OFF with the controller still enabled is a documented way to
+/// leave the chip unable to wake on `DETECT` (Nordic's answer to that report is
+/// `sdc_disable` + `mpsl_uninit` before `SYSTEMOFF`; the Rust wrapper's
+/// `Drop for MultiprotocolServiceLayer` does the same).  The controller keeps the
+/// radio, `TIMER0`, `RTC0` and the clock request alive, and *which* of those is
+/// mid-flight when the core stops is what makes the failure random — and it is
+/// the left half that hits it, because the left half is the split central, i.e.
+/// the half with an outgoing link and a periodic scan.
+///
+/// Returns 0 on success.  A non-zero code means a role was still live (a
+/// connection, or an advertising set): that is logged before the point of no
+/// return, because it is the one number that predicts a half that will not wake.
+///
+/// Called with interrupts *on* and followed by a short delay, so the verdict can
+/// still reach the host; [`stop_bluetooth`] is what must not be interrupted.
+#[cfg(feature = "ble")]
+pub fn disable_controller() -> i32 {
+    // Safety: the stack is not used again after `sleep`/`cutoff` -- they enter
+    // System OFF (or reset) a few instructions later.
+    unsafe { nrf_sdc::raw::sdc_disable() }
+}
+
+/// No Bluetooth in this build: nothing to disable.
+#[cfg(not(feature = "ble"))]
+pub fn disable_controller() -> i32 {
+    0
+}
+
+/// Uninitialize MPSL, the second half of the hand-off (see
+/// [`disable_controller`]).  Only valid once the controller is disabled, and only
+/// with interrupts masked: MPSL's handlers (`RADIO`, `TIMER0`, `RTC0`,
+/// `CLOCK_POWER`) are still in the vector table and must not run into a stopped
+/// stack.  Nothing may touch the stack afterwards.
+#[cfg(feature = "ble")]
+pub fn stop_bluetooth() {
+    // Safety: caller masks interrupts and never returns to the scheduler.
+    unsafe { nrf_mpsl::raw::mpsl_uninit() }
+}
+
+/// No Bluetooth in this build: nothing to uninitialize.
+#[cfg(not(feature = "ble"))]
+pub fn stop_bluetooth() {}
+
 /// Drop the D+ pull-up and disable USBD, so the host sees a detach instead of a
 /// device that silently stops answering.
 pub fn detach_usb() {
@@ -302,6 +444,14 @@ pub fn detach_usb() {
 }
 
 /// Enter System OFF, remembering `reason` in `GPREGRET2` for the next boot.
+///
+/// Writes **nothing** but `GPREGRET2` and the `SYSTEMOFF` task.  In particular
+/// it does not touch `POWER`'s interrupt enables: arming a VBUS wake that way
+/// (`INTENSET.USBDETECTED`/`USBPWRRDY`) is the one change that can alter the
+/// wake path itself, and it was in place when both halves stopped waking, so it
+/// stays out until it can be tested on its own (`RESETREAS.VBUS` in the boot log
+/// is how to tell whether a cable wake ever happens).
+///
 /// Never returns (`wfi` only runs if the write was ignored).
 pub fn system_off(reason: u8) -> ! {
     pac::POWER.gpregret2().write(|w| w.set_gpregret(reason));
@@ -309,6 +459,19 @@ pub fn system_off(reason: u8) -> ! {
     loop {
         cortex_m::asm::wfi();
     }
+}
+
+/// Drop the `DETECT` latch that `arm_key_wakeup` clears between its two passes.
+///
+/// Not called from anywhere today: the only place it would matter is a press
+/// that starts *and* ends while the pins of [`arm_key_wakeup`] are being
+/// re-armed, and dropping the latch there is exactly the kind of extra write to
+/// the wake path this firmware does not make until it is proven on hardware.
+/// Kept (with the reasoning) because it is the missing half of the story if a
+/// half ever boots straight back out of System OFF.
+#[allow(dead_code)]
+pub fn clear_wake_latch() {
+    pac::GPIOTE.events_port(0).write_value(0);
 }
 
 // Matrix pins, mirrored from `main.rs`.  Arming the wake-up runs only once the
@@ -328,7 +491,12 @@ const ROW_PINS_P1: [usize; 4] = [12, 13, 14, 15];
 ///
 /// `DETECT` is level triggered, so this must not be armed while a key is
 /// already held: the half would wake up again immediately, over and over.
-pub fn arm_key_wakeup() {
+///
+/// Returns the mask of columns that read low **after** the arming, i.e. the keys
+/// that are down right now (bit 0 is `COL0`; 0 means the arming is safe).  The
+/// caller decides what a non-zero mask means: [`sleep`] refuses to power down,
+/// [`crate::battery::cutoff`] has no choice and shuts down anyway.
+pub fn arm_key_wakeup() -> u8 {
     use pac::gpio::vals::{Dir, Drive, Input as InBuf, Pull, Sense};
 
     // Two passes over the columns: first make them pulled-up inputs with SENSE
@@ -374,4 +542,7 @@ pub fn arm_key_wakeup() {
             w.set_sense(Sense::Low);
         });
     }
+    // The columns are pulled up now, so this is the state the chip senses while
+    // the core is off: anything low is a key that is down right now.
+    columns_low_mask()
 }

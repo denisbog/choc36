@@ -52,6 +52,9 @@ env_feature() {
 }
 chordal=$(env_feature CHORDAL_HOLD chordal-hold "${CHORDAL_HOLD:-0}")
 hokp=$(env_feature HOLD_ON_OTHER_KEY_PRESS hold-on-other-key-press "${HOLD_ON_OTHER_KEY_PRESS:-0}")
+# Extra cargo features, space- or comma-separated, e.g. FEATURES=fast-sleep to
+# get the short (15 s / 45 s) idle timers for a sleep/wake test.
+extra=$(printf '%s' "${FEATURES:-}" | tr ' ,' '\n\n' | sed '/^$/d' | tr '\n' ',')
 
 build_half() {
     half=$1
@@ -68,6 +71,10 @@ build_half() {
         feature="${feature:+$feature,}$f"
         note="$note ($f)"
     done
+    if [ -n "$extra" ]; then
+        feature="${feature:+$feature,}${extra%,}"
+        note="$note ($extra)"
+    fi
 
     echo "==> building $half half${suffix}${note}"
     ( cd fw && cargo build --release ${feature:+--features "$feature"} )
