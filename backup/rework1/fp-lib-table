@@ -1,4 +1,0 @@
-(fp_lib_table
-	(version 7)
-	(lib (name "keyboard_parts")(type "KiCad")(uri "${KIPRJMOD}/keyboard_parts.pretty")(options "")(descr "Project specific footprints"))
-)
