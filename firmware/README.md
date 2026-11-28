@@ -71,6 +71,9 @@ rustup target add thumbv7em-none-eabihf
 CHORDAL_HOLD=1 ./build.sh              # home-row mods chord at once, chords only
                                        # across the halves (QMK chordal hold)
 HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # ... with any key, same hand included
+CHORDAL_HOLD=1 HOLD_TRIGGER_ON_RELEASE=1 ./build.sh
+                                       # decide on release: a quick roll types both
+                                       # characters, in order; chords stay cross-hand
 ```
 
 Manual build:
@@ -554,10 +557,12 @@ content that lives on the other hand: no digits, no symbols, no arrows until the
 link is back.  That is the honest consequence of Miryoku's cross-hand design; the
 LED/log says `split link down: this half keeps only its own keys`.
 
-`cargo test` covers the mapping (18 tests): Colemak-DH per hand, tap vs. hold,
-fast-roll safety, cross-hand home-row mods (`Ctrl` on the left + a key on the
-right), each thumb layer landing on the *other* hand, `Button`, mouse, media,
-bootloader key and peer-loss safety.  `cargo run -p miryoku-core --example
+`cargo test` covers the mapping: Colemak-DH per hand, tap vs. hold, fast-roll
+safety, cross-hand home-row mods (`Ctrl` on the left + a key on the right), each
+thumb layer landing on the *other* hand, `Button`, mouse, media, bootloader key
+and peer-loss safety — and, with the tap-hold features on, what each one does to
+a roll and to a nested tap (18 tests default, 21 with `chordal-hold`, 22 with
+`hold-trigger-on-release`, 25 with both).  `cargo run -p miryoku-core --example
 split_map` prints the whole map.
 
 ### Thumbs
@@ -571,18 +576,29 @@ split_map` prints the whole map.
 A hold becomes active as soon as another key is pressed, or after 200 ms
 (`TAPPING_TERM_MS`); a shorter press emits the tap key.  Home-row mods become
 active only after the tapping term, so fast typing does not produce stray
-chords.  Two build flags change that (a layer hold always resolves, it has to —
-the layer must be up before the next key is looked up):
+chords.  Three build flags change that (a layer hold always resolves on the
+other press, it has to — the layer must be up before the next key is looked up —
+unless `HOLD_TRIGGER_ON_RELEASE` is on and the roll was a tap):
 
 | flag | behaviour |
 |---|---|
-| `CHORDAL_HOLD=1` | a home-row mod resolves as soon as a key on the **other half** goes down: `Ctrl` left + `M` right chords at once, while a same-hand roll (`The`, `she`, `is`) keeps its letter.  The one to prefer. |
+| `CHORDAL_HOLD=1` | a home-row mod resolves as soon as a key on the **other half** goes down: `Ctrl` left + `M` right chords at once, while a same-hand roll (`The`, `she`, `is`) keeps its letter.  The one to prefer with `HOLD_TRIGGER_ON_RELEASE`. |
 | `HOLD_ON_OTHER_KEY_PRESS=1` | the blunter QMK option, any key resolves it: chords everywhere, at the price of the tap letter of a home-row key you roll over. |
+| `HOLD_TRIGGER_ON_RELEASE=1` | the press decides nothing: the key that interrupted a dual-role key is **held back**, and the decision moves to the release order (QMK's `PERMISSIVE_HOLD` plus the key-event delay its default mode already has; ZMK's `balanced` + `hold-trigger-on-release`).  A quick roll — thumb down, letter down, **thumb up**, letter up — then types *both*: `Spc` and the letter, in order, where the flags above lose the `Spc` and type the layer's `Left`.  A nested tap (letter released before the thumb) still chords.  Costs up to 200 ms of lag on a key pressed while a thumb is still undecided, so use it with `CHORDAL_HOLD=1`. |
 
-Both are cargo features (`chordal-hold`, `hold-on-other-key-press`) forwarded to
-`miryoku-core`; with both set, chordal hold decides for same-hand keys.  A chord
-that needs no tap-hold at all — same-finger ones like `Ctrl+C` — goes through
-the `Nav` layer's plain mods instead.
+All three are cargo features (`chordal-hold`, `hold-on-other-key-press`,
+`hold-trigger-on-release`) forwarded to `miryoku-core`; `HOLD_TRIGGER_ON_RELEASE`
+takes over the decision timing, `CHORDAL_HOLD` still restricts *which* chords
+become holds, and a chord that needs no tap-hold at all — same-finger ones like
+`Ctrl+C` — goes through the `Nav` layer's plain mods instead.
+
+The held-back keys live in an 8-slot queue (`DEFERRED` in
+`core/src/engine.rs`); if it ever fills, the extra key is dispatched at once
+instead — the order degrades, no keypress is lost.  A half that disappears takes
+its queued keys with it.
+
+`cargo run --example probe` prints the HID reports for the roll, the nested tap
+and the tap-then-hold cases, for whichever flags the build has.
 
 ## Differences from Miryoku (and why)
 

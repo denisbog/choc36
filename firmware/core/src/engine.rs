@@ -18,8 +18,14 @@
 //!   keeps fast typing from swallowing the letter (QMK's default: a resolved
 //!   mod-tap never emits its tap).
 //!
-//! A layer-tap is not affected by either: the layer has to be in effect before
-//! the new key is looked up, so it always resolves on the other press.
+//! A layer-tap is not affected by either flag: the layer has to be in effect
+//! before the new key is looked up, so it resolves on the other press.
+//!
+//! With the `hold-trigger-on-release` cargo feature the *press* decides
+//! nothing: the key that interrupted a dual-function key is itself held back,
+//! so the decision can wait for the release order.  A roll keeps both
+//! characters, in order; a nested tap still chords.  See
+//! [`HOLD_TRIGGER_ON_RELEASE`].
 
 use crate::action::{Action, MouseAction};
 use crate::keymap::{self, Layer, Side, COLS, NKEYS};
@@ -46,8 +52,9 @@ pub const CHORDAL_HOLD: bool = cfg!(feature = "chordal-hold");
 
 /// If true, a mod-tap becomes its hold as soon as another key goes down,
 /// without waiting out [`TAPPING_TERM_MS`] — QMK's `HOLD_ON_OTHER_KEY_PRESS`.
-/// (QMK's `PERMISSIVE_HOLD` is the weaker variant: it only fires once the
-/// interrupting key has been *released*, and applies the modifier retroactively.)
+/// (QMK's `PERMISSIVE_HOLD` is the weaker variant and is what
+/// [`HOLD_TRIGGER_ON_RELEASE`] implements: it decides on the interrupting key's
+/// *release*, and delays that key's report until the decision is made.)
 ///
 /// Implied by [`CHORDAL_HOLD`], which is this restricted to the other half.
 ///
@@ -58,6 +65,37 @@ pub const CHORDAL_HOLD: bool = cfg!(feature = "chordal-hold");
 pub const HOLD_ON_OTHER_KEY_PRESS: bool =
     CHORDAL_HOLD || cfg!(feature = "hold-on-other-key-press");
 
+/// If true, a key pressed while a dual-function key is undecided is **held
+/// back** until the decision is made, and the decision moves from the press to
+/// the release order.
+///
+/// This is QMK's `PERMISSIVE_HOLD` plus the key-event delay that QMK's default
+/// decision mode already has ("until the tap-or-hold decision completes, key
+/// events are delayed and not transmitted to the host immediately").  ZMK calls
+/// the same pair `balanced` + `hold-trigger-on-release`.
+///
+/// What it buys: pressing a `Spc`/`Nav` thumb, rolling onto `M` and letting the
+/// thumb go types `spc` and then `m` — both characters, in order — where the
+/// press-time modes lose the `spc` and type the layer's `Left` instead.  A
+/// *nested* tap (the interrupting key comes back up while the dual-function key
+/// is still down) is still a chord.
+///
+/// What it costs: a key pressed while a dual-function key is undecided waits for
+/// the decision, up to [`TAPPING_TERM_MS`] when the dual-function key is held
+/// (a roll is 30-80 ms, so that is what is felt), plus eight slots of RAM for
+/// the queue (`DEFERRED`).  It supersedes the press-time resolution of
+/// [`HOLD_ON_OTHER_KEY_PRESS`]; [`CHORDAL_HOLD`] keeps its meaning and still
+/// restricts the *hold* decision to the other hand.
+///
+/// Set at build time: `cargo build --release --features hold-trigger-on-release`,
+/// or `HOLD_TRIGGER_ON_RELEASE=1 ./build.sh`.
+pub const HOLD_TRIGGER_ON_RELEASE: bool = cfg!(feature = "hold-trigger-on-release");
+
+/// Resolve a pending key the moment another one goes down — the press-time
+/// modes.  [`HOLD_TRIGGER_ON_RELEASE`] takes the decision over instead, so it
+/// switches this off.
+const RESOLVE_ON_PRESS: bool = HOLD_ON_OTHER_KEY_PRESS && !HOLD_TRIGGER_ON_RELEASE;
+
 /// Mouse movement per report, and how often movement repeats while held.
 pub const MOUSE_STEP: i8 = 6;
 pub const MOUSE_WHEEL_STEP: i8 = 1;
@@ -66,6 +104,9 @@ pub const MOUSE_REPEAT_MS: u32 = 12;
 const QUEUE: usize = 8;
 const MAX_KEYS: usize = 6;
 const LAYER_STACK: usize = 8;
+/// Matrix events that may wait for a tap-or-hold decision
+/// ([`HOLD_TRIGGER_ON_RELEASE`]).
+const DEFERRED: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hold {
@@ -87,6 +128,19 @@ enum KeyState {
     },
     /// A dual-function key resolved to its hold function.
     Held(Hold),
+}
+
+/// A matrix event held back while a dual-function key is undecided.
+///
+/// Only the identity of the key is kept: its *action* is looked up when it is
+/// finally dispatched, so a layer that comes up in the meantime still applies.
+#[derive(Clone, Copy)]
+struct Deferred {
+    /// Slot (`hand * NKEYS + row * COLS + col`) of the key.
+    idx: u8,
+    /// The key went back up before it could be dispatched, so its press and its
+    /// release go out together.
+    released: bool,
 }
 
 /// Key event source -> HID reports.
@@ -118,6 +172,9 @@ pub struct Engine {
     last_consumer: ConsumerReport,
     /// Which half asked for the bootloader, once one has (`None` = nobody).
     boot: Option<Side>,
+    /// Events waiting for a tap-or-hold decision, oldest first.
+    deferred: [Deferred; DEFERRED],
+    ndeferred: usize,
 }
 
 impl Default for Engine {
@@ -150,6 +207,11 @@ impl Engine {
             last_kbd: KeyboardReport::default(),
             last_mouse: MouseReport::default(),
             last_consumer: ConsumerReport::default(),
+            deferred: [Deferred {
+                idx: 0,
+                released: false,
+            }; DEFERRED],
+            ndeferred: 0,
             boot: None,
         }
     }
@@ -223,7 +285,14 @@ impl Engine {
             self.press(now_ms, idx);
         } else {
             self.release(idx);
+            // The interrupting key coming back up while the dual-function key
+            // is still down is what turns a roll into a chord (QMK's
+            // `PERMISSIVE_HOLD`).
+            if HOLD_TRIGGER_ON_RELEASE {
+                self.consider_hold();
+            }
         }
+        self.pump(now_ms);
     }
 
     /// Release everything one half is holding, without emitting its tap
@@ -244,6 +313,18 @@ impl Engine {
                 }
             }
         }
+        // Events from the vanished half are never replayed.
+        let gone = hand as usize;
+        let mut kept = 0;
+        for i in 0..self.ndeferred {
+            let ev = self.deferred[i];
+            if ev.idx as usize / NKEYS == gone {
+                continue;
+            }
+            self.deferred[kept] = ev;
+            kept += 1;
+        }
+        self.ndeferred = kept;
     }
 
     /// Periodic tick: resolves tap-holds that timed out and repeats mouse motion.
@@ -251,10 +332,12 @@ impl Engine {
         for idx in 0..SLOTS {
             if let KeyState::Pending { started, .. } = self.keys[idx] {
                 if now_ms.wrapping_sub(started) >= TAPPING_TERM_MS {
-                    self.resolve_hold(now_ms, idx);
+                    self.resolve_hold(idx);
                 }
             }
         }
+        // A timed-out decision frees whatever was waiting for it.
+        self.pump(now_ms);
         if self.dx != 0 || self.dy != 0 || self.wheel != 0 {
             if now_ms.wrapping_sub(self.last_mouse_at) >= MOUSE_REPEAT_MS {
                 let report = MouseReport {
@@ -270,22 +353,102 @@ impl Engine {
         }
     }
 
+    // ------------------------------------------------- tap-or-hold deferral
+
+    /// True while a dual-function key is waiting for its tap-or-hold decision.
+    fn undecided(&self) -> bool {
+        self.keys
+            .iter()
+            .any(|k| matches!(k, KeyState::Pending { .. }))
+    }
+
+    /// Hold a matrix event back until the decision is made.
+    ///
+    /// Returns `false` when it cannot be queued (buffer full), and the caller
+    /// dispatches it right away: a degraded order is better than a lost key.
+    fn defer(&mut self, idx: usize, pressed: bool) -> bool {
+        let queued = self.deferred[..self.ndeferred]
+            .iter_mut()
+            .find(|d| d.idx as usize == idx);
+        match (pressed, queued) {
+            // Released before it could be dispatched: press and release go out
+            // together now.
+            (false, Some(d)) => d.released = true,
+            // A repeated press of a key that is already waiting changes nothing.
+            (true, Some(d)) => d.released = false,
+            (true, None) if self.ndeferred < DEFERRED => {
+                self.deferred[self.ndeferred] = Deferred {
+                    idx: idx as u8,
+                    released: false,
+                };
+                self.ndeferred += 1;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Dispatch what was held back, in order.
+    ///
+    /// Stops as soon as a dispatched press becomes a new undecided key: the
+    /// events behind it belong to *that* key and stay queued.
+    fn pump(&mut self, now_ms: u32) {
+        while !self.undecided() && self.ndeferred > 0 {
+            let ev = self.deferred[0];
+            self.deferred.copy_within(1..self.ndeferred, 0);
+            self.ndeferred -= 1;
+            self.press_now(now_ms, ev.idx as usize);
+            if ev.released {
+                self.release(ev.idx as usize);
+            }
+        }
+    }
+
+    /// QMK's `PERMISSIVE_HOLD`: everything that interrupted a dual-function key
+    /// came back up while that key was still down, so the hold was meant.
+    fn consider_hold(&mut self) {
+        if self.ndeferred == 0 || self.deferred[..self.ndeferred].iter().any(|d| !d.released) {
+            return;
+        }
+        // The chord is judged by the key that interrupted first, which still
+        // has to be on the other hand for `chordal-hold`.
+        let first = self.deferred[0].idx as usize;
+        for idx in 0..SLOTS {
+            if !matches!(self.keys[idx], KeyState::Pending { .. }) {
+                continue;
+            }
+            if CHORDAL_HOLD && split(idx).1 == split(first).1 {
+                continue;
+            }
+            self.resolve_hold(idx);
+        }
+    }
+
     fn press(&mut self, now_ms: u32, idx: usize) {
+        let hold_back = HOLD_TRIGGER_ON_RELEASE && (self.undecided() || self.ndeferred > 0);
+        if !(hold_back && self.defer(idx, true)) {
+            self.press_now(now_ms, idx);
+        }
+    }
+
+    fn press_now(&mut self, now_ms: u32, idx: usize) {
         // Layer holds have to be in effect before the new key is looked up,
-        // otherwise "hold nav, tap H" would emit H instead of Left.
+        // otherwise "hold nav, tap H" would emit H instead of Left.  With
+        // `hold-trigger-on-release` nothing pending survives to this point: the
+        // press itself is what got queued instead.
         for i in 0..SLOTS {
             if i != idx {
                 if let KeyState::Pending {
                     hold: Hold::Layer(_), ..
                 } = self.keys[i]
                 {
-                    self.resolve_hold(now_ms, i);
+                    self.resolve_hold(i);
                 }
             }
         }
         // A mod-tap can be resolved by this press instead of by the tapping
         // term.  Only mod-taps: the layer-taps above have already resolved.
-        if HOLD_ON_OTHER_KEY_PRESS {
+        if RESOLVE_ON_PRESS {
             for i in 0..SLOTS {
                 if i == idx
                     || !matches!(self.keys[i], KeyState::Pending { hold: Hold::Mod(_), .. })
@@ -297,7 +460,7 @@ impl Engine {
                 if CHORDAL_HOLD && split(i).1 == split(idx).1 {
                     continue;
                 }
-                self.resolve_hold(now_ms, i);
+                self.resolve_hold(i);
             }
         }
 
@@ -322,6 +485,12 @@ impl Engine {
     }
 
     fn release(&mut self, idx: usize) {
+        if !self.defer(idx, false) {
+            self.release_now(idx);
+        }
+    }
+
+    fn release_now(&mut self, idx: usize) {
         match self.keys[idx] {
             KeyState::Idle => {}
             KeyState::Active(action) => {
@@ -345,7 +514,7 @@ impl Engine {
     }
 
     /// Turn a pending dual-function key into its hold function.
-    fn resolve_hold(&mut self, _now_ms: u32, idx: usize) {
+    fn resolve_hold(&mut self, idx: usize) {
         let KeyState::Pending { hold, .. } = self.keys[idx] else {
             return;
         };

@@ -21,6 +21,13 @@ right = []
 # for same-hand keys.  build.sh sets it from the CHORDAL_HOLD=1 env variable.
 chordal-hold = ["miryoku-core/chordal-hold"]
 hold-on-other-key-press = ["miryoku-core/hold-on-other-key-press"]
+# QMK's PERMISSIVE_HOLD with the key-event delay of QMK's default mode, forwarded
+# to the engine: a key pressed while a dual-role key is undecided is held back,
+# so a quick roll keeps *both* characters (the thumb's tap and the next key, in
+# order) while a nested tap still chords.  Costs up to TAPPING_TERM of input lag
+# on that key; combine with chordal-hold.  build.sh sets it from
+# HOLD_TRIGGER_ON_RELEASE=1.
+hold-trigger-on-release = ["miryoku-core/hold-trigger-on-release"]
 # Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
 # available and is preferred while the USB host has the device configured.
 ble = [

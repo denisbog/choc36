@@ -151,10 +151,11 @@ fn home_row_mod_holds_after_tapping_term() {
     assert_eq!(e.keyboard().mods & MOD_LCTRL, 0);
 }
 
-// Both build flags change what happens below, so gate on neither being set.
+// The tap-hold features change what happens below, so gate them all out.
 #[cfg(not(any(
     feature = "hold-on-other-key-press",
-    feature = "chordal-hold"
+    feature = "chordal-hold",
+    feature = "hold-trigger-on-release"
 )))]
 #[test]
 fn fast_roll_does_not_trigger_the_modifier() {
@@ -189,7 +190,10 @@ fn chord_resolves_without_waiting_for_the_tapping_term() {
 
 /// Chordal hold only: a same-hand roll is a letter, not a chord, so the
 /// home-row key keeps its tap even when the roll overlaps.
-#[cfg(feature = "chordal-hold")]
+#[cfg(all(
+    feature = "chordal-hold",
+    not(feature = "hold-trigger-on-release")
+))]
 #[test]
 fn chordal_hold_keeps_same_hand_rolls_as_taps() {
     let mut e = new();
@@ -224,12 +228,14 @@ fn chordal_hold_chords_across_halves() {
     assert_eq!(chord.mods, 0x04, "left alt expected, got {:#04x}", chord.mods);
 }
 
-/// Neither flag touches layer-taps: the layer has to be up before the key is
-/// looked up, so it resolves on the next press even on the same hand.  Left
-/// middle thumb (`Nav`) + a left home-row key is exactly that case.
-#[cfg(any(
-    feature = "hold-on-other-key-press",
-    feature = "chordal-hold"
+/// The press-time modes do not touch layer-taps either: the layer has to be up
+/// before the key is looked up, so it resolves on the next press even on the
+/// same hand.  Left middle thumb (`Nav`) + a left home-row key is that case.
+/// (`hold-trigger-on-release` moves even this decision to the release; see
+/// `roll_over_a_thumb_prints_the_tap_and_then_the_key`.)
+#[cfg(all(
+    any(feature = "hold-on-other-key-press", feature = "chordal-hold"),
+    not(feature = "hold-trigger-on-release")
 ))]
 #[test]
 fn interrupt_rules_never_delay_a_layer_tap() {
@@ -444,4 +450,157 @@ fn shift_modifier_direction_pads_are_consistent() {
         e.action_at(Side::Left, 1, 3),
         miryoku_core::action::Action::Mod(0x02)
     );
+}
+
+// ------------------------------------------------ hold-trigger-on-release
+
+/// The case the feature exists for: the dual-function key comes back up while
+/// the key it interrupted is still down, so it was a tap — and *both*
+/// characters reach the host, in order.  (Without the feature the thumb's layer
+/// wins and the `Spc` is lost.)
+#[cfg(feature = "hold-trigger-on-release")]
+#[test]
+fn roll_over_a_thumb_prints_the_tap_and_then_the_key() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 3, THUMB_COLS[1], true); // Spc tap / Nav hold
+    assert!(keyboard_reports(&mut e).is_empty(), "nothing decided yet");
+
+    press_on(&mut e, 30, Side::Right, 1, 4, true); // M, the interrupting key
+    assert!(
+        keyboard_reports(&mut e).is_empty(),
+        "M waits for the tap-or-hold decision"
+    );
+
+    press_on(&mut e, 60, Side::Left, 3, THUMB_COLS[1], false); // the roll
+    let r = keyboard_reports(&mut e);
+    assert_eq!(r[0].keys[0], SPACE, "the tap comes first");
+    assert_eq!(r.last().unwrap().keys[0], 0x10, "then the letter");
+    assert!(
+        r.iter().all(|k| !k.keys.contains(&LEFT)),
+        "the layer must not have won"
+    );
+    assert_eq!(e.layer(), Layer::Base);
+
+    press_on(&mut e, 90, Side::Right, 1, 4, false);
+    assert!(e.keyboard().keys.iter().all(|u| *u == 0));
+}
+
+/// QMK's `PERMISSIVE_HOLD`: the interrupting key came back up while the
+/// dual-function key was still held, so the chord was meant.
+#[cfg(feature = "hold-trigger-on-release")]
+#[test]
+fn nested_tap_over_a_home_row_mod_still_chords() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 1, 2, true); // S = Ctrl mod-tap
+    press_on(&mut e, 30, Side::Right, 1, 4, true); // M
+    assert!(keyboard_reports(&mut e).is_empty());
+
+    press_on(&mut e, 40, Side::Right, 1, 4, false); // M was tapped, so hold
+    let r = keyboard_reports(&mut e);
+    let chord = r
+        .iter()
+        .find(|k| k.keys.contains(&0x10))
+        .expect("M is still typed");
+    assert_eq!(chord.mods & MOD_LCTRL, MOD_LCTRL);
+
+    press_on(&mut e, 60, Side::Left, 1, 2, false);
+    let rest = keyboard_reports(&mut e);
+    assert!(
+        rest.iter().all(|k| !k.keys.contains(&0x16)),
+        "a resolved hold does not emit its tap letter"
+    );
+    assert_eq!(e.keyboard().mods, 0);
+}
+
+/// Same hand, same nested tap, with `chordal-hold`: a chord is a key on the
+/// other half, so this stays a letter — and the order is the physical one.
+#[cfg(all(
+    feature = "hold-trigger-on-release",
+    feature = "chordal-hold"
+))]
+#[test]
+fn same_hand_nested_tap_keeps_its_letter() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 1, 2, true); // S = Ctrl mod-tap
+    press_on(&mut e, 5, Side::Left, 1, 4, true); // G, same hand
+    press_on(&mut e, 10, Side::Left, 1, 4, false); // tapped, not held
+    assert!(
+        keyboard_reports(&mut e).is_empty(),
+        "a same-hand tap is no chord, so nothing resolves yet"
+    );
+
+    press_on(&mut e, 20, Side::Left, 1, 2, false); // the mod-tap goes as a letter
+    let r = keyboard_reports(&mut e);
+    let typed: Vec<u8> = r
+        .iter()
+        .filter(|k| k.keys[0] != 0)
+        .map(|k| k.keys[0])
+        .collect();
+    assert_eq!(typed, vec![0x16, 0x0A], "s then g, in that order");
+    assert!(r.iter().all(|k| k.mods == 0), "no Ctrl anywhere");
+}
+
+/// Still down when the tapping term expires: the held-back key lands on the
+/// layer after all — late, but correct.
+#[cfg(feature = "hold-trigger-on-release")]
+#[test]
+fn a_held_back_key_lands_on_the_layer_when_the_term_expires() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 3, THUMB_COLS[1], true); // Nav
+    press_on(&mut e, 50, Side::Right, 1, 4, true); // M, held back
+    assert!(keyboard_reports(&mut e).is_empty());
+
+    for t in 51..=TAPPING_TERM_MS + 10 {
+        e.tick(t);
+    }
+    assert_eq!(e.layer(), Layer::Nav);
+    let r = keyboard_reports(&mut e);
+    assert!(
+        r.iter().any(|k| k.keys.contains(&LEFT)),
+        "Nav's Left, not the letter M"
+    );
+    assert!(
+        r.iter().all(|k| !k.keys.contains(&SPACE)),
+        "a resolved layer hold does not emit its tap"
+    );
+}
+
+/// Everything that was held back is replayed in the order it was typed.
+#[cfg(feature = "hold-trigger-on-release")]
+#[test]
+fn held_back_keys_are_replayed_in_order() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 3, THUMB_COLS[1], true); // Spc/Nav
+    press_on(&mut e, 20, Side::Right, 1, 4, true); // M
+    press_on(&mut e, 30, Side::Right, 2, 4, true); // K (plain: a dual key would
+                                                   // take over the queue)
+    press_on(&mut e, 50, Side::Left, 3, THUMB_COLS[1], false); // tap: a roll
+
+    let r = keyboard_reports(&mut e);
+    let at = |usage: u8| r.iter().position(|k| k.keys.contains(&usage));
+    let space = at(SPACE).expect("the Spc tap");
+    let m = at(0x10).expect("M");
+    let k = at(0x0E).expect("K");
+    assert!(space < m && m < k, "replayed in the physical order");
+    assert_eq!(&e.keyboard().keys[..2], &[0x10, 0x0E], "both still held");
+
+    press_on(&mut e, 70, Side::Right, 1, 4, false);
+    press_on(&mut e, 80, Side::Right, 2, 4, false);
+    assert!(e.keyboard().keys.iter().all(|u| *u == 0));
+}
+
+/// A half that disappears takes its held-back keys with it.
+#[cfg(feature = "hold-trigger-on-release")]
+#[test]
+fn a_vanished_peer_takes_its_held_back_keys_along() {
+    let mut e = new();
+    press_on(&mut e, 0, Side::Left, 3, THUMB_COLS[1], true); // Spc/Nav
+    press_on(&mut e, 30, Side::Right, 1, 4, true); // M, held back
+    e.release_hand(Side::Right);
+    press_on(&mut e, 60, Side::Left, 3, THUMB_COLS[1], false);
+
+    let r = keyboard_reports(&mut e);
+    assert!(r.iter().all(|k| !k.keys.contains(&0x10)), "M never arrives");
+    assert!(r.iter().any(|k| k.keys.contains(&SPACE)), "the tap still does");
+    assert_eq!(e.layer(), Layer::Base);
 }

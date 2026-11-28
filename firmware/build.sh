@@ -6,7 +6,8 @@
 #   ./build.sh right        only the right half
 #   ./build.sh both ble     both halves with Bluetooth HID as well
 #
-# Environment (both default to 0; with both set, chordal-hold decides):
+# Environment (all default to 0; with several set, chordal-hold decides the
+# same-hand cases and hold-trigger-on-release takes over the decision timing):
 #   CHORDAL_HOLD=1              QMK's chordal hold: a home-row mod resolves as
 #                               soon as a key on the *other* half goes down, so
 #                               Ctrl+<key> chords skip the 200 ms tapping term
@@ -14,7 +15,13 @@
 #   HOLD_ON_OTHER_KEY_PRESS=1   The blunter QMK option: any key resolves the
 #                               mod-tap, same hand included (costs the tap letter
 #                               of a rolled-over home-row key).
-# See core/src/engine.rs for the two constants and their trade-off.
+#   HOLD_TRIGGER_ON_RELEASE=1   Hold the interrupting key back and decide on the
+#                               release order (QMK's PERMISSIVE_HOLD + its event
+#                               delay): a quick roll keeps *both* characters, in
+#                               order (Spc then the next letter), a nested tap
+#                               still chords.  Costs up to 200 ms of lag on a
+#                               key pressed while a thumb is undecided.
+# See core/src/engine.rs for the three constants and their trade-off.
 #
 # Output:
 #   dist/choc36-<half>.uf2       USB HID
@@ -52,6 +59,7 @@ env_feature() {
 }
 chordal=$(env_feature CHORDAL_HOLD chordal-hold "${CHORDAL_HOLD:-0}")
 hokp=$(env_feature HOLD_ON_OTHER_KEY_PRESS hold-on-other-key-press "${HOLD_ON_OTHER_KEY_PRESS:-0}")
+htr=$(env_feature HOLD_TRIGGER_ON_RELEASE hold-trigger-on-release "${HOLD_TRIGGER_ON_RELEASE:-0}")
 # Extra cargo features, space- or comma-separated, e.g. FEATURES=fast-sleep to
 # get the short (15 s / 45 s) idle timers for a sleep/wake test.
 extra=$(printf '%s' "${FEATURES:-}" | tr ' ,' '\n\n' | sed '/^$/d' | tr '\n' ',')
@@ -66,7 +74,7 @@ build_half() {
         suffix="-ble"
     fi
     note=""
-    for f in "$chordal" "$hokp"; do
+    for f in "$chordal" "$hokp" "$htr"; do
         [ -n "$f" ] || continue
         feature="${feature:+$feature,}$f"
         note="$note ($f)"

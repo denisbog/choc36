@@ -18,6 +18,17 @@ chordal-hold = []
 # for what that costs.  build.sh sets it from HOLD_ON_OTHER_KEY_PRESS=1.
 #   cargo test -p miryoku-core --features hold-on-other-key-press
 hold-on-other-key-press = []
+# QMK's PERMISSIVE_HOLD together with the key-event delay of QMK's default mode
+# (ZMK: `balanced` + `hold-trigger-on-release`): a key pressed while a
+# dual-function key is undecided is held back, so the decision can wait for the
+# release order.  A roll -- hold key released first -- keeps *both* characters,
+# in order (`Spc` then `m`), while a nested tap (the other key released first)
+# still chords.  Costs up to TAPPING_TERM_MS of input lag on the interrupting
+# key; pair it with `chordal-hold` so same-hand rolls stay letters.  build.sh
+# sets it from HOLD_TRIGGER_ON_RELEASE=1.  See `HOLD_TRIGGER_ON_RELEASE` in
+# src/engine.rs.
+#   cargo test -p miryoku-core --features hold-trigger-on-release
+hold-trigger-on-release = []
 
 [lib]
 path = "src/lib.rs"
