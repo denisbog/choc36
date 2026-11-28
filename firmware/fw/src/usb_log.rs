@@ -5,7 +5,7 @@
 //! debugged with nothing but the USB cable:
 //!
 //! ```sh
-//! ls -l /dev/serial/by-id/         # …/usb-choc36_choc36_keyboard__right__0001-if01
+//! ls -l /dev/serial/by-id/         # …/usb-choc36_choc36_keyboard__right__choc36-right-<16 hex>-if01
 //! defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw \
 //!     serial --path /dev/ttyACM1
 //! ```

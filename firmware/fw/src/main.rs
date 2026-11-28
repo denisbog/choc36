@@ -41,8 +41,7 @@ use embassy_nrf::{bind_interrupts, config, pac, peripherals, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State as CdcAcmState};
-use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};
-use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
 mod battery;
@@ -65,6 +64,46 @@ const SIDE: Side = if cfg!(feature = "right") {
 } else {
     Side::Left
 };
+
+/// Length of the USB serial string: `choc36-right-` (13 bytes) plus 16 hex
+/// digits, i.e. 29 -- the left prefix is one byte shorter.  Sized with slack so a
+/// longer prefix can never run past the end: with exactly 28 the *right* half
+/// panicked on `buf[28]` (index out of bounds) before USB came up, and the panic
+/// handler turns that into a board that comes back as `XIAO-SENSE` instead of a
+/// keyboard, which looks exactly like a flash that did not take.
+const SERIAL_LEN: usize = 32;
+
+/// Build the per-board, per-half USB serial number into `buf`.
+///
+/// The serial is the **only** thing that tells two choc36 halves apart at the
+/// Windows end: with `"0001"` in both, the composite device instance is
+/// `USB\VID_1209&PID_0001\0001` twice, and Windows (which keys a device on
+/// VID/PID/serial, unlike Linux, which just makes a second `/dev/ttyACM*`) sees
+/// one device being moved between ports instead of two keyboards -- the second
+/// half does not install while the first one is plugged in, and they fight over
+/// the configuration.
+///
+/// The 64-bit `FICR.DEVICEID` is unique per chip, so this stays unique even if
+/// the same image ends up on a third half.
+fn usb_serial<'a>(buf: &'a mut [u8; SERIAL_LEN], side: Side) -> &'a str {
+    let prefix: &[u8] = match side {
+        Side::Left => b"choc36-left-",
+        Side::Right => b"choc36-right-",
+    };
+    buf[..prefix.len()].copy_from_slice(prefix);
+
+    let mut n = prefix.len();
+    for word in [pac::FICR.deviceid(0).read(), pac::FICR.deviceid(1).read()] {
+        for nibble in (0..32).step_by(4).rev() {
+            let v = ((word >> nibble) & 0xf) as u8;
+            buf[n] = if v < 10 { b'0' + v } else { b'a' + v - 10 };
+            n += 1;
+        }
+    }
+
+    // Hex digits and ASCII: always valid UTF-8.
+    core::str::from_utf8(&buf[..n]).unwrap()
+}
 
 /// Matrix scan period; every key is debounced over [`DEBOUNCE_SCANS`] scans.
 const SCAN_PERIOD_MS: u64 = 1;
@@ -245,6 +284,11 @@ async fn main(_spawner: Spawner) {
     let vbus = SoftwareVbusDetect::new(true, true);
     let driver = Driver::new(p.USBD, Irqs, &vbus);
 
+    // Declared before the config: the config borrows the string for as long as
+    // the device lives.
+    let mut serial_buf = [0u8; SERIAL_LEN];
+    let serial = usb_serial(&mut serial_buf, SIDE);
+
     let mut usb_config = UsbConfig::new(0x1209, 0x0001); // pid.codes
     usb_config.manufacturer = Some("choc36");
     usb_config.product = Some(if SIDE == Side::Right {
@@ -252,7 +296,7 @@ async fn main(_spawner: Spawner) {
     } else {
         "choc36 keyboard (left)"
     });
-    usb_config.serial_number = Some("0001");
+    usb_config.serial_number = Some(serial);
     usb_config.max_power = 100;
     usb_config.max_packet_size_0 = 64;
 
