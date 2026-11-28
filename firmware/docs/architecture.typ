@@ -195,12 +195,10 @@ events tagged with a `Side`; its output is a stream of HID reports.
   other hand, which is Miryoku's own design. `core/src/tables.rs` is generated
   from upstream's `MIRYOKU_ALTERNATIVES_*` macros by `tools/gen_tables.py`.
 - *Tap/hold.* A hold becomes active on the next key press or after
-  `TAPPING_TERM_MS` = 200 ms. Three cargo features change that — and the
-  firmware ships with `hold-trigger-on-release` on by default, which holds the
-  interrupting key back and decides on the *release order*, so a quick roll types
-  both characters in order.
-- *Deferred queue.* Up to `DEFERRED` = 8 held-back keys. If it ever fills, the
-  extra key is dispatched immediately: the order degrades, no keypress is lost.
+- *Tap/hold.* A dual-function key (a home-row mod, a thumb layer-tap) reports
+  nothing when it goes down: it is resolved by the tapping term, by another key,
+  or — by default — by the release order. @hold walks one such press through the
+  state machine, @resolve tabulates the three ways it ends.
 - *Two hands, one engine.* In split mode the peer's 18-bit matrix is replayed
   into the same engine as the other `Side`, so a right thumb changes the left
   hand's layer. When the link goes down `engine.release_hand(peer)` drops exactly
@@ -211,6 +209,207 @@ events tagged with a `Side`; its output is a stream of HID reports.
 engine.key(now_ms, Side::Left, row, col, pressed);
 ```
 
+= A physical key press, step by step <press>
+
+This is the one path worth knowing in full, because everything else (layers,
+tap/hold, split, reports) hangs off it: five pins drive columns, four pins read
+rows, and a single call per *change* feeds the engine.
+
+== Scanning the matrix <scan>
+
+The diodes are `COL2ROW` — anode on the column side, cathode on the row — so a
+pressed key pulls *its row up* while *its column* is driven high. The firmware
+therefore drives one column at a time and reads all four rows:
+
+```rust
+fn scan(cols: &mut [Output<'static>; 5], rows: &[Input<'static>; 4], out: &mut [[bool; COLS]; ROWS]) {
+    for row in out.iter_mut() {
+        row.fill(false);
+    }
+    for (c, col) in cols.iter_mut().enumerate() {
+        col.set_high();
+        // Let the pull-downs settle (a few microseconds is plenty).
+        cortex_m::asm::delay(64);
+        for (r, row) in rows.iter().enumerate() {
+            out[r][c] = row.is_high();
+        }
+        col.set_low();
+    }
+}
+```
+
+Columns are plain outputs (`P0.02`, `P0.03`, `P0.28`, `P0.29`, `P0.04`), rows are
+inputs with `Pull::Down` (`P1.12`–`P1.15`). `scan()` is called once per
+`SCAN_PERIOD_MS` = 1 ms from the scan loop, so a full 4×5 matrix read costs five
+drive-settle-read sequences per millisecond. If no key ever registers, the
+diodes are populated the other way round — that is a hardware fault, not a
+firmware one (see `README.md` § Hardware).
+
+== Debounce, and the one call that matters <debounce>
+
+Raw scan results are not events: each key keeps a counter of *consecutive scans
+in which it disagrees with the debounced state*, and only when that counter
+reaches `DEBOUNCE_SCANS` = 5 does `stable` flip and an event come out. Bounce is
+then ~5 ms, well inside human perception, and a key that chatters during that
+window simply never produces an event.
+
+```rust
+if raw[r][c] == stable[r][c] {
+    count[r][c] = 0;
+    continue;
+}
+count[r][c] += 1;
+if count[r][c] >= DEBOUNCE_SCANS {
+    count[r][c] = 0;
+    stable[r][c] = raw[r][c];
+    if raw[r][c] {
+        debug!("key r{}c{} layer {:?} -> {:?}", r, c, …);   // compiled out by default
+    }
+    engine.key(now_ms, SIDE, r, c, raw[r][c]);
+    last_key_ms = now_ms;
+}
+```
+
+Three details in that block are load-bearing:
+
+- the event carries *this* half (`SIDE`) and a `now_ms` the engine never
+  invents — the same call is made for the peer's matrix, with the other `Side`,
+  which is what makes a thumb on one hand change the other hand's layer;
+- `last_key_ms` restarts the idle timer, so typing defers both sleep stages;
+- the `debug!` line prints what the current layer stack thinks the key does —
+  the only way to tell a misplaced combo from a firmware bug.
+
+= When the pressed key is a hold <hold>
+
+A dual-function key — a home-row mod (`Action::Mt`) or a thumb layer-tap
+(`Action::Lt`) — does  *not* report anything when it goes down. It becomes
+`Pending`, and the engine stays undecided until something resolves it:
+
+```rust
+enum KeyState {
+    Idle,
+    Active(Action),                                  // a plain key being held
+    Pending { tap: Action, hold: Hold, started: u32 }, // dual-function, undecided
+    Held(Hold),                                      // resolved to its hold
+}
+
+enum Hold {
+    Mod(u8),        // home-row mod:  Ctrl/Alt/GUI/Shift bitmask
+    Layer(Layer),   // thumb: Nav/Mouse/Media/Num/Sym/Fun/Button
+}
+```
+
+```rust
+Action::Mt { mods, usage } => {
+    self.keys[idx] = KeyState::Pending {
+        tap: Action::Key { mods: 0, usage },
+        hold: Hold::Mod(mods),
+        started: now_ms,
+    };
+}
+Action::Lt { layer, usage } => {
+    self.keys[idx] = KeyState::Pending {
+        tap: Action::Key { mods: 0, usage },
+        hold: Hold::Layer(layer),
+        started: now_ms,
+    };
+}
+```
+
+== The three ways a pending key is resolved <resolve>
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  [trigger], [mod-tap (`Home` mods)], [layer-tap (thumb)],
+  [held for `TAPPING_TERM_MS` = 200 ms (`Engine::tick`, every scan)],
+  [the modifier bit `m` is added to `hold_mods`, and a keyboard report goes out],
+  [becomes the layer: `push_layer(l)`, so the *next* key is looked up on it],
+  [another key goes down (`press_now`)],
+  [only with `chordal-hold` / `hold-on-other-key-press`; with the default mode the interrupting press is queued instead (below)],
+  [always — the layer has to be up before the next key is looked up, or "hold Nav, tap H" would type `H` instead of `Left`],
+  [released while still pending (`release_now`)],
+  [the tap key is emitted (mod-taps never emit their tap once resolved to a hold)],
+  [the tap key is emitted, then the layer is dropped],
+)
+
+```rust
+/// Turn a pending dual-function key into its hold function.
+fn resolve_hold(&mut self, idx: usize) {
+    let KeyState::Pending { hold, .. } = self.keys[idx] else { return };
+    self.keys[idx] = KeyState::Held(hold);
+    match hold {
+        Hold::Mod(m) => { self.hold_mods |= m; self.emit_keyboard(); }
+        Hold::Layer(l) => self.push_layer(l),
+    }
+}
+```
+
+Both flavours are released symmetrically: `hold_mods &= !m` and a report, or
+`pop_layer(l)` — which removes the layer *by position*, so pressing the same
+thumb layer twice (or two different layer keys) stacks and unwinds correctly and
+can never pop the base layer.
+
+== Deciding on the release order (the default) <release>
+
+With `hold-trigger-on-release` — on by default — the interrupting press decides
+nothing either. The key is held back in a small queue and the decision moves to
+the release order:
+
+```rust
+fn press(&mut self, now_ms: u32, idx: usize) {
+    let hold_back = HOLD_TRIGGER_ON_RELEASE && (self.undecided() || self.ndeferred > 0);
+    if !(hold_back && self.defer(idx, true)) {
+        self.press_now(now_ms, idx);     // queue full: order degrades, key never lost
+    }
+}
+```
+
+A queued event stores only the key's identity (slot, plus whether it already
+came back up) — its *action* is looked up when it is finally dispatched, so a
+layer that comes up in the meantime still applies. The queue is `DEFERRED` = 8
+deep; if it fills, the key is dispatched immediately instead.
+
+#grid(
+  columns: (1fr, 1fr),
+  gutter: 8pt,
+  [#block(fill: luma(246), stroke: 0.4pt + luma(200), radius: 4pt, inset: 7pt)[
+    #align(center)[*a roll types both*] #v(2pt)
+    #text(size: 8pt)[thumb down → letter down → *thumb up* → letter up. Every queued key came back up while the dual-function key was still down, so `consider_hold()` resolves it to the *hold* — QMK's `PERMISSIVE_HOLD`. The queued key then types with the hold in place: `Spc`, then `m`.]
+  ]],
+  [#block(fill: luma(246), stroke: 0.4pt + luma(200), radius: 4pt, inset: 7pt)[
+    #align(center)[*a nested tap chords*] #v(2pt)
+    #text(size: 8pt)[thumb down → letter down → *letter up* → thumb up. The letter was released before the thumb, so it was already dispatched (it became a new pending key and blocks the queue behind it); the thumb's own release emits its tap. A chord, not two characters.]
+  ]],
+)
+
+Why the decision is made there and not on the press: a fast roll over a
+home-row key is far more often a letter than a chord, and the press alone cannot
+tell. Delaying the interrupting key costs up to `TAPPING_TERM_MS` of lag on it —
+that is what `CHORDAL_HOLD=1` buys back for the common case, because it resolves
+on the press as soon as the second key is on the *other hand* (`split(idx).1`),
+whereas a same-hand roll keeps its letter. `HOLD_TRIGGER_ON_RELEASE=0` builds
+the press-time behaviour instead.
+
+#table(
+  columns: (auto, auto, 1fr),
+  [mode], [resolves on], [cost],
+  [default (`hold-trigger-on-release`)], [the release order], [up to 200 ms of lag on a key pressed during an undecided thumb/mod; both characters survive a roll],
+  [`CHORDAL_HOLD=1`], [the other press, if the chord is cross-hand], [chords are immediate; same-hand rolls keep their letter],
+  [`HOLD_ON_OTHER_KEY_PRESS=1`], [any other press], [chords everywhere; a rolled-over home-row key loses its tap letter],
+)
+
+One asymmetry is deliberate: with a *layer* hold there is nothing to decide on
+release, because the layer must be in effect before the next key is looked up.
+`press_now` resolves every pending layer hold before it looks the new key up,
+and with `hold-trigger-on-release` the interrupting press is queued so that no
+pending layer hold survives to that point in the first place. A layer hold that
+is tapped is fine (`Lt` emits its tap on release), but a *hold* never waits for
+a release decision.
+
+Finally, a hold that belongs to a half that disappears is released without
+emitting anything: `release_hand(side)` clears that half's slots, releases its
+mods/layers and drops its queued events, because a vanished half can never
+replay them.
 = Bluetooth
 
 BLE builds add three layers: the *SoftDevice Controller* (with MPSL) for the

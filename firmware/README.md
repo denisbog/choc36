@@ -35,7 +35,7 @@ firmware/
 
 ## Architecture
 
-A seven-page tour of how the firmware is put together — boot chain, the executor
+A ten-page tour of how the firmware is put together — boot chain, the executor
 and its tasks, the scan → engine → output path, the BLE stack (controller, GATT,
 bonds, split link), USB, power, the LED language, the flash map, the build
 matrix, and the constraints that look incidental but are not:
