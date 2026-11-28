@@ -545,42 +545,50 @@ pub async fn run(
     }
 
     if unreadable {
-        warn!("BLE: bond store unreadable, starting without bonds (re-pair once)");
+        // A record written by a different `StoredBond` layout (or genuinely
+        // damaged flash) stops the iterator at that record.  Bailing out here
+        // leaves it in the log for ever: the store is reported unreadable on
+        // every boot, no bond is ever restored (so every power cycle needs a
+        // re-pairing) and the good records written *after* the bad one are never
+        // reached either.  On the Windows box this showed up as a half that
+        // pairs, types, and then loops on `Long term key request reply failed, no
+        // long term key` after the next boot.  Rewrite the store instead, keeping
+        // whatever was readable before the bad record.
+        warn!("BLE: part of the bond store is unreadable, rewriting it (one bond may need re-pairing)");
         signal_led(LedEvent::Failed);
-    } else {
-        let count = found.iter().flatten().count();
-        if stale {
-            // Start from a clean pair of pages: it removes the legacy record, the
-            // superseded ones, and any tombstone that could resurrect a deleted
-            // bond on the next boot.
-            info!("BLE: compacting the bond store ({} bond(s))", count);
-            if map_storage.erase_all().await.is_ok() {
-                for (key, bond) in found.iter().flatten() {
-                    if map_storage
-                        .store_item(&mut data_buffer, key, &StoredBond(bond.clone()))
-                        .await
-                        .is_err()
-                    {
-                        warn!("BLE: could not rewrite a bond");
-                    }
+    }
+    let count = found.iter().flatten().count();
+    if stale || unreadable {
+        // Start from a clean pair of pages: it removes the legacy/first-format
+        // records, the superseded ones, and any tombstone that could resurrect a
+        // deleted bond on the next boot.
+        info!("BLE: compacting the bond store ({} bond(s))", count);
+        if map_storage.erase_all().await.is_ok() {
+            for (key, bond) in found.iter().flatten() {
+                if map_storage
+                    .store_item(&mut data_buffer, key, &StoredBond(bond.clone()))
+                    .await
+                    .is_err()
+                {
+                    warn!("BLE: could not rewrite a bond");
                 }
-            } else {
-                warn!("BLE: could not clear the bond store");
             }
-        }
-        let mut restored = 0u8;
-        for (_, bond) in found.iter().flatten() {
-            match stack.add_bond_information(bond.clone()) {
-                Ok(()) => restored = restored.saturating_add(1),
-                // `HostResources::BONDS` (10) caps what the stack holds.
-                Err(_) => warn!("BLE: more stored bonds than the stack can hold"),
-            }
-        }
-        if restored == 0 {
-            info!("BLE: no stored bond");
         } else {
-            info!("BLE: restored {} stored bond(s), no re-pairing needed", restored);
+            warn!("BLE: could not clear the bond store");
         }
+    }
+    let mut restored = 0u8;
+    for (_, bond) in found.iter().flatten() {
+        match stack.add_bond_information(bond.clone()) {
+            Ok(()) => restored = restored.saturating_add(1),
+            // `HostResources::BONDS` (10) caps what the stack holds.
+            Err(_) => warn!("BLE: more stored bonds than the stack can hold"),
+        }
+    }
+    if restored == 0 {
+        info!("BLE: no stored bond");
+    } else {
+        info!("BLE: restored {} stored bond(s), no re-pairing needed", restored);
     }
 
     let storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>> =
