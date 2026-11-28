@@ -318,7 +318,10 @@ struct HidService {
     /// unencrypted one with HCI status 0x05 (authentication failure).  The
     /// report-reference descriptors are encrypted too, as in upstream's bonding
     /// example.
-    #[characteristic(uuid = "2a4a", read, value = [0x01, 0x11, 0x00, 0x02], permissions(encrypted))]
+    /// bcdHID 1.11, country 0, flags: normally connectable.  The version is
+    /// little endian on air, so 0x0111 is `11 01` (the reverse, which this said
+    /// before, is "HID 11.01" -- a version no host has ever heard of).
+    #[characteristic(uuid = "2a4a", read, value = [0x11, 0x01, 0x00, 0x02], permissions(encrypted))]
     hid_info: [u8; 4],
     #[characteristic(uuid = "2a4b", read, value = HID_DESCRIPTOR, permissions(encrypted))]
     report_map: [u8; HID_DESCRIPTOR_LEN],
@@ -346,6 +349,17 @@ struct HidService {
     #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
     #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 2], permissions(encrypted))]
     input_consumer: [u8; 2],
+    /// Keyboard LED output report (report ID 1, one byte: Num, Caps, Scroll,
+    /// Compose, Kana, then three padding bits).
+    ///
+    /// The report map declares this output report, so the service has to carry it
+    /// -- otherwise the service contradicts its own descriptor.  HOGP calls output
+    /// reports optional, but every shipping BLE keyboard has one and a host's
+    /// keyboard driver writes the lock state here.  The value is only logged:
+    /// this board has no lock LEDs.
+    #[descriptor(uuid = "2908", read = encrypted, value = [0x01, 0x02])]
+    #[characteristic(uuid = "2a4d", write_without_response, permissions(encrypted))]
+    output_leds: u8,
 }
 
 /// GATT Battery Service (`0x180F`): the standard state of charge plus, as a
@@ -853,7 +867,7 @@ async fn battery_reports(server: &Server<'_>, conn: &GattConnection<'_, '_, Defa
 
 /// Answer GATT requests until the central goes away.
 async fn gatt_events(
-    _server: &Server<'_>,
+    server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
@@ -946,6 +960,14 @@ async fn gatt_events(
                 // failed `accept`/`send`.
                 match &event {
                     GattEvent::Read(e) => info!("BLE: read  handle 0x{:04x}", e.handle()),
+                    GattEvent::Write(e) if e.handle() == server.hid.output_leds.handle() => e
+                        .with_data(|_, data| {
+                            info!(
+                                "BLE: write handle 0x{:04x} (lock LEDs 0x{:02x})",
+                                e.handle(),
+                                data.first().copied().unwrap_or(0)
+                            )
+                        }),
                     GattEvent::Write(e) => info!("BLE: write handle 0x{:04x}", e.handle()),
                     GattEvent::NotAllowed(e) => info!("BLE: NOT ALLOWED handle 0x{:04x}", e.handle()),
                     GattEvent::Other(_) => info!("BLE: other request (discovery)"),
@@ -985,8 +1007,41 @@ async fn notify_reports(
         Err(_) => warn!("BLE: initial consumer report failed"),
     }
 
+    // The three announces above are weak: `Characteristic::notify_raw` returns
+    // `Ok(())` when the connection has not written the CCCD, so "sent the initial
+    // keyboard report" appears even for a host that never subscribed -- which is
+    // exactly the "pairs, no keys" case.  Track the subscription itself and log
+    // every change of it: `true` means the host wrote 0x0001 to the CCCD of the
+    // keyboard report.
+    let mut subscribed = server.hid.input_keyboard.should_notify(conn);
+    info!("BLE: host subscribed to the keyboard report: {}", subscribed);
+
     loop {
-        match reports.receive().await {
+        // Poll the CCCD as well as the reports: a host that subscribes *after*
+        // connecting (Windows takes a while to bind `kbdhid`) has to show up in
+        // the log before the first key press, not after it.
+        let report = match embassy_futures::select::select(
+            reports.receive(),
+            Timer::after_millis(2_000),
+        )
+        .await
+        {
+            embassy_futures::select::Either::First(report) => report,
+            embassy_futures::select::Either::Second(()) => {
+                let now = server.hid.input_keyboard.should_notify(conn);
+                if now != subscribed {
+                    subscribed = now;
+                    info!("BLE: host keyboard subscription is now {}", now);
+                }
+                continue;
+            }
+        };
+        let now = server.hid.input_keyboard.should_notify(conn);
+        if now != subscribed {
+            subscribed = now;
+            info!("BLE: host keyboard subscription is now {}", now);
+        }
+        match report {
             // Muted: a peer is subscribed and types for both halves.
             _ if MUTED.load(Ordering::Relaxed) => {}
             Report::Keyboard(r) => {
