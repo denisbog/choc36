@@ -773,6 +773,22 @@ little more, and it has one long-standing bug.  In order of likelihood (the full
 hand-off note, with the evidence collected so far and the next steps to take on
 Windows, is [`docs/windows-hid.md`](docs/windows-hid.md)):
 
+**Verified on a Windows 11 box (2026-11-28): Windows does bind this image.**
+The HOGP instance gets `mshidumdf` + `kbdhid` and exposes `HID Keyboard Device`
+(mouse and consumer control beside it), the USB instance likewise, all with
+`CM_PROB_NONE` -- so a device that still does not type is failing at *report
+delivery*, not at recognition.  Two things then look like "not recognized":
+
+* **the cable is silent while the Bluetooth link is up** -- reports go to BLE
+  while a central is linked (`if usb && !ble_up` in `main.rs`), so a half that is
+  both plugged in and paired types over the radio only.  The LED says which:
+  **green steady = USB is the source, dark = BLE is the source**, blue blink = no
+  host.  To test the cable, drop the link first (`BT_CLR`, or remove the device
+  in Windows);
+* **a half that is in DFU** (`XIAO-SENSE` volume, no `1209:0001`) or in System
+  OFF (12 min idle, dark LED) has no HID device at all -- press a key, or look
+  for the mass-storage drive.
+
 | suspect | what it looks like | what to do |
 |---|---|---|
 | **No appearance in the advertising data** | since ~Sept 2023 Windows 11 filters BLE devices whose advertisement has no `Appearance` (AD type `0x19`); the device is awkward to pair and its HID driver is never bound | fixed: the adv packet now carries `0x03C1` (HID keyboard) beside the HID service UUID |
@@ -781,6 +797,8 @@ Windows, is [`docs/windows-hid.md`](docs/windows-hid.md)):
 | **Stale host-side cache** | it worked once, then a firmware update changed the GATT database or the report map: Windows keeps the pairing, the GATT cache and the parsed HID descriptor in its registry | on the keyboard hold **Button** + the innermost home-row key (`BT_CLR`) to forget its bonds, then remove the device in Windows (Device Manager → show hidden devices → the keyboard → uninstall) and pair again |
 | **Bond mismatch** | Windows says `Paired: yes`, but the log shows a fresh pairing or a `MIC failure`, and the encrypted HID attributes stay unreadable | same `BT_CLR` + remove the device, pair again |
 | **The half is asleep** | after two minutes without a key the half *pauses advertising* (light sleep, `crate::power`), and ten minutes later it is in System OFF: Windows finds nothing to pair with, and an existing link is not re-established | press any key on the keyboard first (that is the wake-up), then pair/connect |
+| **Both halves on one PC** | Windows keys a USB device on VID/PID/**serial**, so two halves that both report `0001` share the device instance `USB\VID_1209&PID_0001\0001`: the second one never installs and the first one flaps between ports | fixed: the serial is now `choc36-left-<16 hex>` / `choc36-right-<16 hex>` from the chip's `FICR.DEVICEID`, so reflash both halves to get it |
+| **The lock-LED write is refused** | the report descriptor declares a one-byte keyboard **output** report, and Windows' `kbdhid` writes the LED state to it with `SET_REPORT` (there is no interrupt OUT endpoint); without a `RequestHandler` the firmware stalls it, i.e. it advertises a report it rejects | fixed: `HidControl` in `main.rs` accepts report 1 and logs `USB: lock LEDs 0x..` (the LEDs are not fitted) |
 
 The firmware logs what the host does, which is how to tell these apart: one
 `HID handles: info 0x…. map 0x…. kbd 0x…. leds 0x….` line at boot, then

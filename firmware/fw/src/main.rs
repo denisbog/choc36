@@ -41,8 +41,11 @@ use embassy_nrf::{bind_interrupts, config, pac, peripherals, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State as CdcAcmState};
-use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};
+use embassy_usb::class::hid::{
+    Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, ReportId, RequestHandler, State,
+};
 use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
 mod battery;
@@ -56,7 +59,7 @@ mod usb_dfu;
 
 use led::{Color, Pattern, Rgb};
 use miryoku_core::keymap::{Side, COLS, ROWS};
-use miryoku_core::report::REPORT_DESCRIPTOR;
+use miryoku_core::report::{KeyboardReport, REPORT_DESCRIPTOR};
 use miryoku_core::{Engine, Report};
 
 /// Which half this build is for.
@@ -116,6 +119,67 @@ impl Handler for DeviceHandler {
     fn configured(&mut self, configured: bool) {
         CONFIGURED.store(configured, Ordering::Relaxed);
     }
+}
+
+/// Answers the HID output report the descriptor declares (the lock LEDs).
+///
+/// [`REPORT_DESCRIPTOR`] has an `Output (Data, Variable)` item for the five LED
+/// bits, but the interface has no interrupt OUT endpoint, so a host cannot write
+/// it over data -- it writes the same one-byte report with a `SET_REPORT`
+/// control request instead.  Windows' `kbdhid` does exactly that (on every lock
+/// key, and once when it binds the keyboard), and without a `RequestHandler`
+/// embassy answers `OutResponse::Rejected`, i.e. the descriptor promises a
+/// report the device refuses.  That is the USB twin of the reason the BLE side
+/// grew an output report (`fw/src/ble.rs`).
+///
+/// The LEDs are not fitted on this board, so the state is only logged.
+struct HidControl;
+
+impl RequestHandler for HidControl {
+    fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
+        match (id, data.first()) {
+            (ReportId::Out(KeyboardReport::ID), Some(&leds)) => {
+                info!("USB: lock LEDs {=u8:#x}", leds);
+                OutResponse::Accepted
+            }
+            // Reports 2 and 3 are input-only: nothing to set.
+            _ => OutResponse::Rejected,
+        }
+    }
+}
+
+/// Length of the USB serial string: `choc36-left-` plus 16 hex digits.
+const SERIAL_LEN: usize = 28;
+
+/// Build the per-board, per-half USB serial number into `buf`.
+///
+/// The serial is the **only** thing that tells two choc36 halves apart at the
+/// Windows end: with `"0001"` in both, the composite device instance is
+/// `USB\VID_1209&PID_0001\0001` twice, and Windows (which keys a device on
+/// VID/PID/serial, unlike Linux, which just makes a second `/dev/ttyACM*`) sees
+/// one device being moved between ports instead of two keyboards -- the second
+/// half does not install while the first one is plugged in.
+///
+/// The 64-bit `FICR.DEVICEID` is unique per chip, so this stays unique even if
+/// the same image ends up on a third half.
+fn usb_serial<'a>(buf: &'a mut [u8; SERIAL_LEN], side: Side) -> &'a str {
+    let prefix: &[u8] = match side {
+        Side::Left => b"choc36-left-",
+        Side::Right => b"choc36-right-",
+    };
+    buf[..prefix.len()].copy_from_slice(prefix);
+
+    let mut n = prefix.len();
+    for word in [pac::FICR.deviceid(0).read(), pac::FICR.deviceid(1).read()] {
+        for nibble in (0..32).step_by(4).rev() {
+            let v = ((word >> nibble) & 0xf) as u8;
+            buf[n] = if v < 10 { b'0' + v } else { b'a' + v - 10 };
+            n += 1;
+        }
+    }
+
+    // Hex digits and ASCII: always valid UTF-8.
+    core::str::from_utf8(&buf[..n]).unwrap()
 }
 
 /// Faulting PC/LR, parked in RAM so they can be read back over SWD after the
@@ -245,6 +309,11 @@ async fn main(_spawner: Spawner) {
     let vbus = SoftwareVbusDetect::new(true, true);
     let driver = Driver::new(p.USBD, Irqs, &vbus);
 
+    // Declared before the config: the config borrows the string for as long as
+    // the device lives.
+    let mut serial_buf = [0u8; SERIAL_LEN];
+    let serial = usb_serial(&mut serial_buf, SIDE);
+
     let mut usb_config = UsbConfig::new(0x1209, 0x0001); // pid.codes
     usb_config.manufacturer = Some("choc36");
     usb_config.product = Some(if SIDE == Side::Right {
@@ -252,7 +321,7 @@ async fn main(_spawner: Spawner) {
     } else {
         "choc36 keyboard (left)"
     });
-    usb_config.serial_number = Some("0001");
+    usb_config.serial_number = Some(serial);
     usb_config.max_power = 100;
     usb_config.max_packet_size_0 = 64;
 
@@ -264,6 +333,8 @@ async fn main(_spawner: Spawner) {
     // 1200-baud touch) in every build.
     let mut cdc_state = CdcAcmState::new();
     let mut device_handler = DeviceHandler;
+    // Also declared before the builder, for the same lifetime reason.
+    let mut hid_control = HidControl;
 
     // HID (interface 0) + CDC (interfaces 1/2) descriptors fit easily.
     let mut config_descriptor = [0u8; 512];
@@ -281,7 +352,7 @@ async fn main(_spawner: Spawner) {
     );
     let hid_config = HidConfig {
         report_descriptor: REPORT_DESCRIPTOR,
-        request_handler: None,
+        request_handler: Some(&mut hid_control),
         poll_ms: 1,
         max_packet_size: 64,
         hid_subclass: HidSubclass::No,

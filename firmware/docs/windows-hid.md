@@ -9,6 +9,62 @@ Windows pairs (`Paired: yes` in Settings) but **no keyboard appears** — no
 `HID Keyboard` in Device Manager, nothing types.  The same halves have been
 working over BLE HID on Linux/BlueZ, Android, iOS and macOS.
 
+## Update 2026-11-28: Windows *does* bind the image (checked on the box)
+
+Read out of the Windows 11 machine's own device tree while the left half was on
+the cable (both paths up at once, nothing flagged):
+
+```
+USB\VID_1209&PID_0001\0001                     usbccgp    11:05:05  Port_#0001.Hub_#0011
+  …&MI_00&COL01  HID Keyboard Device           kbdhid
+  …&MI_00&COL02  HID-compliant mouse
+  …&MI_00&COL03  consumer control
+  …&MI_01        USB Serial Device (COM8)      usbser
+BTHLE\DEV_FFE405088FFF                          BthLEEnum  11:02:47   choc36 left
+  BTHLEDEVICE\{00001812-…}_FFE405088FFF\…0009   mshidumdf
+  HID\{00001812-…}_FFE405088FFF&COL01  HID Keyboard Device   kbdhid
+  HID\{00001812-…}_FFE405088FFF&COL02  HID-compliant mouse
+  HID\{00001812-…}_FFE405088FFF&COL03  consumer control
+```
+
+Every node: `CM_PROB_NONE`, `HasProblem: False`.  So the HOGP service is
+accepted, `mshidumdf` hands it to `kbdhid`, and the **USB side is recognised as
+well** (composite device, keyboard, mouse, consumer control and the CDC log
+port, all bound) — the appearance/AD fix and the LED output report did their
+job, and "no keyboard appears" is no longer the state of this image.
+
+What is left is **report delivery**, which is a different failure.  Two things
+make a working device look dead, and neither is visible in Device Manager:
+
+1. **The cable is silent while the Bluetooth link is up.**  `main.rs` routes a
+   report to BLE while a central is connected and to USB only otherwise
+   (`if usb && !ble_up`), so a half that is both plugged in *and* paired types
+   over the radio only.  The LED says which one is live: **green steady = USB,
+   dark = linked over BLE**, blue blink = nothing connected.  To prove the USB
+   path, drop the BLE link first (`BT_CLR`, or remove the device in Windows).
+2. **The half is not running the application.**  In the UF2 bootloader it is a
+   `XIAO-SENSE` mass-storage volume with no `1209:0001` device at all; in System
+   OFF (12 min idle) it is nothing, and the cable does not wake it.  A key press
+   does, and the reset button always does.
+
+Two firmware bugs were found while reading this out and fixed in the same round:
+
+* **both halves reported the USB serial `0001`**, and Windows keys a device on
+  VID/PID/**serial** — `USB\VID_1209&PID_0001\0001` was the instance of *both*
+  halves, so the second one plugged into a PC never installed and the first
+  flapped between ports (Linux does not care, it just makes a second
+  `/dev/ttyACM*`).  The serial is now `choc36-left-<16 hex>` /
+  `choc36-right-<16 hex>` from `FICR.DEVICEID` (`usb_serial` in `main.rs`), so
+  the two halves are two devices on Windows — and two `by-id` names on Linux.
+* **`SET_REPORT` on the keyboard output report was stalled** (`request_handler:
+  None`), while the report descriptor declares a one-byte LED *output* report
+  that Windows' `kbdhid` writes on every lock key.  `HidControl` accepts report 1
+  now and logs `USB: lock LEDs 0x..` (no LEDs are fitted on this board).
+
+Still to verify on Windows: that keys actually arrive (run the branch table at
+the end of this file, with the cable in *or* out — the radio does not need the
+cable, only the log does), and whether the pointer/consumer collections do.
+
 ## What is known to work (verified on this tree, Linux host)
 
 Pairing over BLE is not broken in general:
