@@ -755,6 +755,16 @@ async fn advertise<'values, 'server, C: Controller>(
         &[
             AdStructure::Flags(LE_GENERAL_DISCOVERABLE | BR_EDR_NOT_SUPPORTED),
             AdStructure::IncompleteServiceUuids16(&[service::HUMAN_INTERFACE_DEVICE.to_le_bytes()]),
+            // Appearance (0x19) with 0x03C1 = HID keyboard.  Without it Windows 11
+            // (since ~Sept 2023) filters the device out of the pairing UI, and the
+            // pairing that does go through never binds its HID driver.  HOGP asks
+            // for it in the advertising data; the GAP service already carries the
+            // same value.  `Unknown` because trouble-host has no `Appearance`
+            // structure yet.
+            AdStructure::Unknown {
+                ty: 0x19,
+                data: &[0xC1, 0x03],
+            },
             AdStructure::CompleteLocalName(name.as_bytes()),
         ],
         &mut adv[..],
