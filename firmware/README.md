@@ -100,6 +100,15 @@ the whole thing over the cable, no button press:
 ./tools/flash.sh left --no-build
 ```
 
+On Windows, where `flash.sh`'s mount/dd dance does not exist, the PowerShell twin
+does the same job and finds the half by the serial the firmware reports, so
+having both halves plugged in cannot flash the wrong one:
+
+```powershell
+powershell -File tools/flash.ps1 -Half right
+powershell -File tools/flash.ps1 -Half left -Image dist/choc36-left-ble.uf2
+```
+
 It builds `dist/choc36-<half>-ble.uf2`, asks the running firmware for the
 bootloader, waits for the `XIAO-SENSE` volume, mounts it, writes with
 `dd … oflag=direct`, waits for the volume to vanish (the bootloader accepted the
@@ -766,18 +775,28 @@ the spawned BLE tasks, the USBD interrupt priority, the larger L2CAP buffers and
 the connection-parameter request; see [`TASKS.md`](TASKS.md) for the hardware
 logs and the DFU checklist used for every firmware change.
 
-### A host that pairs but never registers a keyboard (Windows)
+### A host that pairs but never registers a keyboard (Windows) -- solved
 
 Linux, Android, iOS and macOS have been happy with this image; Windows wants a
 little more, and it has one long-standing bug.  In order of likelihood (the full
 hand-off note, with the evidence collected so far and the next steps to take on
 Windows, is [`docs/windows-hid.md`](docs/windows-hid.md)):
 
-**Verified on a Windows 11 box (2026-11-28): Windows does bind this image.**
-The HOGP instance gets `mshidumdf` + `kbdhid` and exposes `HID Keyboard Device`
-(mouse and consumer control beside it), the USB instance likewise, all with
-`CM_PROB_NONE` -- so a device that still does not type is failing at *report
-delivery*, not at recognition.  Two things then look like "not recognized":
+**Solved on a Windows 11 box (2026-11-28): the HID report characteristics were
+missing `read`.**  A `notify`-only report makes Windows' HOGP read the report's
+current value while it sets the collection up, fail, and then silently never
+subscribe -- it still binds `kbdhid` and creates the HID children, every node
+`CM_PROB_NONE`, and not one HID CCCD is ever written (checked on a fresh pair, a
+fresh address, ATT MTU 247, a plaintext service and a keyboard-only report map).
+With `read, notify, value = …` -- what Zephyr and ZMK declare -- Windows writes
+the CCCDs and types.  The bisect table is in
+[`docs/windows-hid.md`](docs/windows-hid.md).
+
+The USB side was verified in the same session and needs none of this: the
+composite device, `kbdhid` keyboard, mouse, consumer control and the CDC log port
+all bind, and keystrokes arrive from `HID\VID_1209&PID_0001&MI_00&COL01`.  Two
+things then still look like "not recognized", neither of them a recognition
+problem:
 
 * **the cable is silent while the Bluetooth link is up** -- reports go to BLE
   while a central is linked (`if usb && !ble_up` in `main.rs`), so a half that is

@@ -1,23 +1,24 @@
-# Windows does not register the keyboard (BLE HID)
+# Windows does not register the keyboard (BLE HID) -- SOLVED
 
-Hand-off note for finishing this on Windows.  Written 2025-11-28 on the Linux
-box, where everything below was built, flashed and partly verified.
+**Solved 2026-11-28.**  The HID *report* characteristics had no `read`
+property: a `notify`-only report makes Windows' HOGP read the report's current
+value during collection setup, fail, and then silently never subscribe -- it
+still binds `kbdhid` and creates the HID children, so everything *looks* fine.
+The characteristics are `read, notify, value = …` now, exactly as Zephyr's and
+ZMK's HOGP reports are (`BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY`).  Verified on
+the Windows box: keystrokes arrive from `HID#{00001812-…&COL01` (168 key events
+during the session that confirmed it), over the full service -- keyboard, mouse,
+consumer control and the LED output report.
+
+The rest of this file is the hand-off note as it stood before that, kept because
+the bisect is the interesting part: what it takes to find out that a host is
+saying nothing.
 
 ## Symptom
 
 Windows pairs (`Paired: yes` in Settings) but **no keyboard appears** — no
 `HID Keyboard` in Device Manager, nothing types.  The same halves have been
-working over BLE HID on Linux/BlueZ, Android, iOS and macOS.
 
-## Update 2026-11-28: Windows *does* bind the image (checked on the box)
-
-Read out of the Windows 11 machine's own device tree while the left half was on
-the cable (both paths up at once, nothing flagged):
-
-```
-USB\VID_1209&PID_0001\0001                     usbccgp    11:05:05  Port_#0001.Hub_#0011
-  …&MI_00&COL01  HID Keyboard Device           kbdhid
-  …&MI_00&COL02  HID-compliant mouse
   …&MI_00&COL03  consumer control
   …&MI_01        USB Serial Device (COM8)      usbser
 BTHLE\DEV_FFE405088FFF                          BthLEEnum  11:02:47   choc36 left
@@ -185,3 +186,64 @@ FEATURES=att-mtu-124 HOLD_TRIGGER_ON_RELEASE=1 ./build.sh both ble
 ./tools/flash.sh <left|right> [--no-build] [image.uf2]
 cd core && cargo test                        # engine tests, see README
 ```
+
+## How the root cause was actually found (2026-11-28, on the Windows box)
+
+Nothing host-side is needed for this: the firmware logs every ATT request, so the
+trace says what Windows *does*, and the firmware was rebuilt and reflashed from
+the Windows box between pairings (the BLE image builds there with the NuGet
+`libclang` + a two-header shim, and `tools/uf2.ps1` packs the UF2).
+
+What every captured pairing showed, unchanged across a dozen builds:
+
+```
+BLE: connected
+BLE: CCCD handles: kbd Some(20) mouse Some(24) media Some(28) leds None battery Some(40), input_map 13
+BLE: link encrypted                 (the bond re-encrypts fine)
+BLE: sent the initial keyboard report   (a lie: notify_raw returns Ok(()) without a subscription)
+BLE: read  handle 0x000b/0x000d/0x0014/…   (the whole HID service, report map included)
+BLE: write handle 0x0028            (the BATTERY CCCD -- and nothing else, ever)
+BLE: host subscribed to the keyboard report: false
+```
+
+So Windows read everything, subscribed to the battery, and never wrote a single
+HID CCCD.  What it took to find out why:
+
+| build | result |
+|---|---|
+| report characteristic `notify` only (as shipped) | no CCCD write, no typing |
+| + fresh BLE address (new GATT cache) and re-pair | same |
+| + ATT MTU 247 (146-byte report map in one read) | same |
+| + `bcdHID` byte order fixed (`01 11` → `11 01`, i.e. "HID 11.01" → 1.11) | same |
+| + every structural attribute plaintext (map, info, `0x2908`s, protocol mode) | same |
+| + CCCD persistence (save the host's table with the bond, restore on connect) | same -- the host has nothing to save |
+| + notifications sent without a subscription ("seed") | reaches the host, dropped |
+| keyboard-only service, no report IDs, 47-byte map, no output report | same |
+| + report values plaintext too (no encryption anywhere) | same |
+| **+ `read` added to the report characteristics** | **`write handle 0x0014`, then typing** |
+
+The decisive clue was that the *battery* -- the one characteristic with
+`read, notify` -- was the only thing Windows ever subscribed to.  A
+`notify`-only report fails the read Windows does while it sets the collection up,
+and it gives up on the collection without an error anywhere: the device node is
+created from the report map, `kbdhid` is attached, `CM_PROB_NONE`, and no
+notification is ever enabled.
+
+Two tool notes: `GetAsyncKeyState` shows that *some* keyboard typed, but not
+which -- `tools/win_key_raw.ps1` logs the raw-input device path, which is how the
+"the choc36 types!" moments were told apart from the operator typing on their own
+keyboard.  And the log over USB only exists while the half is awake: a half in
+light sleep parks the writer with the scan loop, so a silent capture can just mean
+"nothing happened".
+
+## Still to check
+
+* **The report values are plaintext now** (`read, notify, value = …`).  That is
+  the configuration verified on Windows and what ZMK/Zephyr ship, but the old
+  `permissions(encrypted)` was never tested *together with* `read`.  Doing that
+  is one A/B (one re-pair), and it is the only way to get the keystrokes back
+  under an encrypted attribute -- a host that refuses is silent, not loud.
+* The address generation (`address_of` in `fw/src/ble.rs`) now stamps the GATT
+  layout into the BLE address: hosts cache the database per address and never
+  re-discover, so any future change to the table has to bump it, and both halves
+  have to be reflashed together.

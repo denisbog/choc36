@@ -158,8 +158,8 @@ fn signal_led(event: LedEvent) {
 /// together, because each one finds its peer by this address.
 pub fn address_of(side: Side) -> Address {
     match side {
-        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x07, 0xe4, 0xff]),
-        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x07, 0xe4, 0xff]),
+        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x0c, 0xe4, 0xff]),
+        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x0c, 0xe4, 0xff]),
     }
 }
 
@@ -403,16 +403,21 @@ struct HidService {
     #[characteristic(uuid = "2a4e", read, write_without_response, value = 1)]
     protocol_mode: u8,
     /// Keyboard report: modifiers, reserved, six key codes (report ID 1).
+    /// `read` is not optional in practice: Windows' HOGP reads each report's
+    /// current value while it sets the collection up, and a notify-only report
+    /// fails that read -- it then binds `kbdhid`, writes no CCCD at all and
+    /// drops every notification.  (Found by bisecting on the Windows box; the
+    /// Zephyr/ZMK report characteristics are READ|NOTIFY for the same reason.)
     #[descriptor(uuid = "2908", read, value = [0x01, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 8])]
     input_keyboard: [u8; 8],
     /// Mouse report: buttons, dx, dy, wheel (report ID 2).
     #[descriptor(uuid = "2908", read, value = [0x02, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 4])]
     input_mouse: [u8; 4],
     /// Consumer Control report: volume / transport (report ID 3).
     #[descriptor(uuid = "2908", read, value = [0x03, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 2])]
     input_consumer: [u8; 2],
     /// Keyboard LED output report (report ID 1, one byte: Num, Caps, Scroll,
     /// Compose, Kana, then three padding bits).
@@ -422,7 +427,7 @@ struct HidService {
     /// "keyboard" whose report map has no output report at all is an oddity for
     /// its HID parser.  The value is only logged -- this board has no lock LEDs.
     #[descriptor(uuid = "2908", read, value = [0x01, 0x02])]
-    #[characteristic(uuid = "2a4d", write_without_response, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, write_without_response, value = 0u8)]
     output_leds: u8,
 }
 
