@@ -16,3 +16,6 @@ __pycache__/
 # fabricated outputs / reports
 /gerber/
 /report.txt
+
+# host-side diagnostic logs from the Windows probes
+*.log
