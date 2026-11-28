@@ -158,8 +158,8 @@ fn signal_led(event: LedEvent) {
 /// together, because each one finds its peer by this address.
 pub fn address_of(side: Side) -> Address {
     match side {
-        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x06, 0xe4, 0xff]),
-        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x06, 0xe4, 0xff]),
+        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x07, 0xe4, 0xff]),
+        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x07, 0xe4, 0xff]),
     }
 }
 
@@ -378,31 +378,40 @@ struct SplitService {
 struct HidService {
     /// bcdHID 1.11, country 0, flags: normally connectable.
     ///
-    /// Everything HOGP touches is `permissions(encrypted)`: Linux/Android/macOS
-    /// only bind the HID profile over an encrypted link, and BlueZ drops an
-    /// unencrypted one with HCI status 0x05 (authentication failure).  The
-    /// report-reference descriptors are encrypted too, as in upstream's bonding
-    /// example.
-    #[characteristic(uuid = "2a4a", read, value = [0x01, 0x11, 0x00, 0x02], permissions(encrypted))]
+    /// Only the *report values* are `permissions(encrypted)` -- the keystrokes.
+    /// Everything structural (HID Information, the report map / descriptor, the
+    /// report references, the protocol mode) is plaintext on purpose: a host
+    /// reads the descriptors during its *unencrypted* discovery pass, and a
+    /// host that gets "insufficient encryption" there cannot map a report
+    /// characteristic to a report ID -- Windows then binds `kbdhid` and never
+    /// subscribes to a single report (verified on the Windows box: it reads the
+    /// whole service, writes only the battery CCCD, and drops every
+    /// notification).  Nothing secret is exposed: the report map is public in
+    /// every BLE keyboard, and the input report *values* still require an
+    /// encrypted link.
+    // bcdHID 1.11, country 0, flags: normally connectable.  The version is
+    // little endian on air, so 0x0111 is `11 01` -- the reverse of that (what
+    // this said before) is "HID 11.01", which no host has ever heard of.
+    #[characteristic(uuid = "2a4a", read, value = [0x11, 0x01, 0x00, 0x02])]
     hid_info: [u8; 4],
-    #[characteristic(uuid = "2a4b", read, value = HID_DESCRIPTOR, permissions(encrypted))]
+    #[characteristic(uuid = "2a4b", read, value = HID_DESCRIPTOR)]
     report_map: [u8; HID_DESCRIPTOR_LEN],
     /// Suspend / exit-suspend control point (writes are accepted and ignored).
-    #[characteristic(uuid = "2a4c", write_without_response, permissions(encrypted))]
+    #[characteristic(uuid = "2a4c", write_without_response)]
     hid_control_point: u8,
     /// 1 = report protocol (the only mode this firmware speaks).
-    #[characteristic(uuid = "2a4e", read, write_without_response, value = 1, permissions(encrypted))]
+    #[characteristic(uuid = "2a4e", read, write_without_response, value = 1)]
     protocol_mode: u8,
     /// Keyboard report: modifiers, reserved, six key codes (report ID 1).
-    #[descriptor(uuid = "2908", read = encrypted, value = [0x01, 0x01])]
+    #[descriptor(uuid = "2908", read, value = [0x01, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_keyboard: [u8; 8],
     /// Mouse report: buttons, dx, dy, wheel (report ID 2).
-    #[descriptor(uuid = "2908", read = encrypted, value = [0x02, 0x01])]
+    #[descriptor(uuid = "2908", read, value = [0x02, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_mouse: [u8; 4],
     /// Consumer Control report: volume / transport (report ID 3).
-    #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
+    #[descriptor(uuid = "2908", read, value = [0x03, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_consumer: [u8; 2],
     /// Keyboard LED output report (report ID 1, one byte: Num, Caps, Scroll,
@@ -412,7 +421,7 @@ struct HidService {
     /// one: Windows' keyboard driver writes the lock state here, and a
     /// "keyboard" whose report map has no output report at all is an oddity for
     /// its HID parser.  The value is only logged -- this board has no lock LEDs.
-    #[descriptor(uuid = "2908", read = encrypted, value = [0x01, 0x02])]
+    #[descriptor(uuid = "2908", read, value = [0x01, 0x02])]
     #[characteristic(uuid = "2a4d", write_without_response, permissions(encrypted))]
     output_leds: u8,
 }
