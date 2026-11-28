@@ -147,10 +147,19 @@ fn signal_led(event: LedEvent) {
 }
 
 /// The fixed address of a half (both halves advertise a fixed random address).
+///
+/// The second-to-last byte is a **generation**: hosts cache the GATT database and
+/// the parsed HID descriptor per device *address* (Windows keeps its copy in the
+/// registry, and neither unpairing nor re-pairing clears it), so after a change
+/// to the attribute table -- which moved every handle -- an old cache makes the
+/// host write CCCDs to handles that no longer exist and drop the notifications
+/// that do arrive: "paired, HID bound, nothing types".  Bumping this byte makes
+/// the host see a new device and rebuild both.  Both halves must be reflashed
+/// together, because each one finds its peer by this address.
 pub fn address_of(side: Side) -> Address {
     match side {
-        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
-        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x05, 0xe4, 0xff]),
+        Side::Left => Address::random([0xff, 0x8f, 0x08, 0x06, 0xe4, 0xff]),
+        Side::Right => Address::random([0xfe, 0x8f, 0x08, 0x06, 0xe4, 0xff]),
     }
 }
 
