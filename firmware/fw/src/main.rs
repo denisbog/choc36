@@ -41,7 +41,11 @@ use embassy_nrf::{bind_interrupts, config, pac, peripherals, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State as CdcAcmState};
-use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State};use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::hid::{
+    Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, ReportId, RequestHandler, State,
+};
+use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, Config as UsbConfig, Handler};
 
 mod battery;
@@ -55,7 +59,7 @@ mod usb_dfu;
 
 use led::{Color, Pattern, Rgb};
 use miryoku_core::keymap::{Side, COLS, ROWS};
-use miryoku_core::report::REPORT_DESCRIPTOR;
+use miryoku_core::report::{KeyboardReport, REPORT_DESCRIPTOR};
 use miryoku_core::{Engine, Report};
 
 /// Which half this build is for.
@@ -154,6 +158,33 @@ struct DeviceHandler;
 impl Handler for DeviceHandler {
     fn configured(&mut self, configured: bool) {
         CONFIGURED.store(configured, Ordering::Relaxed);
+    }
+}
+
+/// Answers the HID output report the descriptor declares (the lock LEDs).
+///
+/// [`REPORT_DESCRIPTOR`] has an `Output (Data, Variable)` item for the five LED
+/// bits, but the interface has no interrupt OUT endpoint, so a host cannot write
+/// it over data -- it writes the same one-byte report with a `SET_REPORT`
+/// control request instead.  Windows' `kbdhid` does exactly that (on every lock
+/// key, and once when it binds the keyboard), and without a `RequestHandler`
+/// embassy answers `OutResponse::Rejected`, i.e. the descriptor promises a
+/// report the device refuses.  That is the USB twin of the HID output report the
+/// BLE service exposes.
+///
+/// The LEDs are not fitted on this board, so the state is only logged.
+struct HidControl;
+
+impl RequestHandler for HidControl {
+    fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
+        match (id, data.first()) {
+            (ReportId::Out(KeyboardReport::ID), Some(&leds)) => {
+                info!("USB: lock LEDs {=u8:#x}", leds);
+                OutResponse::Accepted
+            }
+            // Reports 2 and 3 are input-only: nothing to set.
+            _ => OutResponse::Rejected,
+        }
     }
 }
 
@@ -308,6 +339,8 @@ async fn main(_spawner: Spawner) {
     // 1200-baud touch) in every build.
     let mut cdc_state = CdcAcmState::new();
     let mut device_handler = DeviceHandler;
+    // Also declared before the builder, for the same lifetime reason.
+    let mut hid_control = HidControl;
 
     // HID (interface 0) + CDC (interfaces 1/2) descriptors fit easily.
     let mut config_descriptor = [0u8; 512];
@@ -325,7 +358,7 @@ async fn main(_spawner: Spawner) {
     );
     let hid_config = HidConfig {
         report_descriptor: REPORT_DESCRIPTOR,
-        request_handler: None,
+        request_handler: Some(&mut hid_control),
         poll_ms: 1,
         max_packet_size: 64,
         hid_subclass: HidSubclass::No,
