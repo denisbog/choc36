@@ -28,6 +28,15 @@ hold-on-other-key-press = ["miryoku-core/hold-on-other-key-press"]
 # on that key; combine with chordal-hold.  build.sh sets it from
 # HOLD_TRIGGER_ON_RELEASE=1.
 hold-trigger-on-release = ["miryoku-core/hold-trigger-on-release"]
+# Host-link ATT MTU experiment: a smaller trouble-host packet pool, hence a
+# smaller ATT MTU (pool MTU minus 4) than the default 247.  128 is the smallest
+# value that still works: the LESC pairing public-key exchange is a 69-byte
+# L2CAP PDU (4-byte header + 1-byte code + 64-byte key), so a pool below that
+# cannot even pair -- `att-mtu-23`/`att-mtu-64` were tried on hardware and the
+# host's ACL reassembly answered `InsufficientSpace` and dropped the link before
+# `BLE: link encrypted` (see the README's Windows table).  Use
+# `FEATURES=att-mtu-124 ./build.sh left ble`.
+att-mtu-124 = ["ble", "trouble-host/default-packet-pool-mtu-128"]
 # Bluetooth HID output (each half is its own BLE keyboard).  USB HID stays
 # available and is preferred while the USB host has the device configured.
 ble = [
@@ -72,7 +81,7 @@ critical-section = "1"
 # BLE (optional): Nordic SoftDevice Controller + MPSL under trouble-host.
 nrf-sdc = { version = "0.4", default-features = false, features = ["nrf52840", "defmt", "peripheral", "central"], optional = true }
 nrf-mpsl = { version = "0.4", default-features = false, features = ["defmt"], optional = true }
-trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "default-packet-pool-mtu-512", "defmt", "security", "serde", "client-att-table-size-64", "central"], optional = true }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "defmt", "security", "serde", "client-att-table-size-64", "central"], optional = true }
 static_cell = { version = "2", optional = true }
 sequential-storage = { version = "8", default-features = false, features = ["postcard"], optional = true }
 embedded-storage-async = { version = "0.4", optional = true }

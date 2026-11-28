@@ -101,8 +101,18 @@ CLIPBOARD = {
 # generation.  The bottom-outer pinky holds the Button layer; while it is down
 # the innermost top-row key enters the UF2/DFU bootloader (Miryoku puts its
 # bootloader key on a key that is only reachable with a layer held, for the same
-# "never hit it by accident" reason).
-OVERRIDES = {("BUTTON", 0, 4): "boot()"}
+# "never hit it by accident" reason), and the innermost home-row key forgets the
+# half's stored bonds (`BT_CLR` in QMK's/ZMK's terms) so a host with a stale
+# pairing can be re-paired without a reflash.
+#
+# Thumb positions are addressed as row 3 (the thumbs are not part of the 3x5
+# grid), so a key override and a thumb override of the same column stay
+# separate.
+OVERRIDES = {
+    ("BUTTON", 0, 4): "boot()",           # inner index, top row
+    ("BUTTON", 3, 4): "boot()",           # inner thumb
+    ("BUTTON", 1, 4): "clear_bonds()",    # inner index, home row
+}
 
 # Same-hand "features" keys: unreachable on a single half (they only make sense
 # while the other half is present), and the layers they select are not
@@ -221,8 +231,8 @@ def main():
     print()
     mods = sorted({m for m in MODS.values()})
     print("#[allow(unused_imports)] // the set of helpers depends on the layer data")
-    print("use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, sk, ssk,"
-          " Action, MouseAction,")
+    print("use crate::action::{boot, ck, clear_bonds, cons, k, lay, lt, modk, mse, mt, none,"
+          " sk, ssk, Action, MouseAction,")
     print("                   %s};" % ", ".join(mods))
     print("use crate::keymap::Layer;")
     print()
@@ -248,7 +258,7 @@ def main():
         # are pinky -> inner index on both hands.
         right = [[bind(t) for t in reversed(r[5:10])] for r in rows]
         for (lname, row, col), expr in OVERRIDES.items():
-            if lname == layer:
+            if lname == layer and row < 3:
                 left[row][col] = expr
                 right[row][col] = expr
         # Thumb row: left hand = entries 2,3,4, right hand = entries 7,6,5
@@ -259,7 +269,7 @@ def main():
         for suffix, hand, thumbs in (("LEFT", left, thumbs_left),
                                      ("RIGHT", right, thumbs_right)):
             for (lname, row, col), expr in OVERRIDES.items():
-                if lname == layer:
+                if lname == layer and row == 3:
                     thumbs = [expr if i == col - 2 else t
                               for i, t in enumerate(thumbs)]
             print("pub static %s_%s: HandTable = HandTable {" % (layer, suffix))

@@ -71,6 +71,7 @@ fn name(a: Action) -> String {
         Action::Lt { layer, usage: u } => format!("{}/{layer:?}", usage(u)),
         Action::Mod(m) => format!("hold {}", mods(m)),
         Action::Bootloader => "BOOT".into(),
+        Action::ClearBonds => "BT_CLR".into(),
         Action::Mouse(x) => format!("{x:?}"),
         Action::Consumer(u) => format!("media 0x{u:02x}"),
         Action::Layer(l) => format!("-> {l:?}"),

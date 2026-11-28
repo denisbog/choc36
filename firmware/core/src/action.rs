@@ -45,6 +45,11 @@ pub enum Action {
     Layer(Layer),
     /// Enter the UF2/DFU bootloader (Adafruit nRF52 bootloader).
     Bootloader,
+    /// Forget every stored bond on this half, so the host has to pair again
+    /// (the Button layer's clear-bonds key).  A Bluetooth stack caches the
+    /// pairing, the GATT database and the parsed HID descriptor on the *host*
+    /// side too, so re-pairing is the only way out of a stale one.
+    ClearBonds,
     /// Mouse movement / wheel / button.
     Mouse(MouseAction),
     /// A HID Consumer Control usage (volume, transport), 16 bits: the consumer
@@ -97,6 +102,10 @@ pub const fn lay(layer: Layer) -> Action {
 
 pub const fn boot() -> Action {
     Action::Bootloader
+}
+
+pub const fn clear_bonds() -> Action {
+    Action::ClearBonds
 }
 
 pub const fn none() -> Action {

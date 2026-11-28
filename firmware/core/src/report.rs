@@ -143,6 +143,15 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0x19, 0x00, //   Usage Minimum (0)
     0x2A, 0xFF, 0x00, // Usage Maximum (255) -- includes Undo/Cut/Copy/Paste/Mute
     0x81, 0x00, //   Input (Data, Array) -- six keycodes
+    0x05, 0x08, //   Usage Page (LEDs)
+    0x19, 0x01, //   Usage Minimum (Num Lock)
+    0x29, 0x05, //   Usage Maximum (Kana)
+    0x95, 0x05, //   Report Count (5)
+    0x75, 0x01, //   Report Size (1)
+    0x91, 0x02, //   Output (Data, Variable, Absolute) -- the host's LED state
+    0x95, 0x01, //   Report Count (1)
+    0x75, 0x03, //   Report Size (3)
+    0x91, 0x01, //   Output (Constant) -- padding, one byte as in the USB report
     0xC0, // End Collection
     // ---- mouse
     0x05, 0x01, // Usage Page (Generic Desktop)

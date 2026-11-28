@@ -70,6 +70,9 @@ pub static SPLIT_UP: AtomicBool = AtomicBool::new(false);
 /// True on the serving half while a peer is subscribed: this half must not emit
 /// HID reports, the peer is typing.
 pub static MUTED: AtomicBool = AtomicBool::new(false);
+/// Set by the main loop when the Button layer's clear-bonds key is pressed; the
+/// bond task below clears this half's store and drops the links.
+static CLEAR_BONDS: AtomicBool = AtomicBool::new(false);
 
 /// Set while the main loop is parking the MCU in System OFF (`crate::power`).
 ///
@@ -169,7 +172,18 @@ const L2CAP_CHANNELS_MAX: usize = 4;
 /// larger MTU makes the HID notifications fit in a single connection event.
 /// The queues are one deeper than the two links (signal + ATT) need so the
 /// controller never stalls waiting for a free buffer.
-const L2CAP_MTU: usize = 251;
+///
+/// Never larger than the host's packet pool (`config::DEFAULT_PACKET_POOL_MTU`,
+/// which is also what an ATT PDU plus its four L2CAP header bytes needs): the
+/// controller hands the host ACL packets of this size, and a host whose pool is
+/// smaller cannot reassemble them -- it logs `InsufficientSpace`, then
+/// `InvalidState` on the continuation fragment and drops the link.  That is
+/// what the `att-mtu-*` builds (small pool) hit, so derive it from the pool.
+const L2CAP_MTU: usize = if trouble_host::config::DEFAULT_PACKET_POOL_MTU > 251 {
+    251
+} else {
+    trouble_host::config::DEFAULT_PACKET_POOL_MTU
+};
 const L2CAP_TXQ: u8 = 4;
 const L2CAP_RXQ: u8 = 4;
 
@@ -340,6 +354,16 @@ struct HidService {
     #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
     #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
     input_consumer: [u8; 2],
+    /// Keyboard LED output report (report ID 1, one byte: Num, Caps, Scroll,
+    /// Compose, Kana, then three padding bits).
+    ///
+    /// HOGP calls output reports optional, but every shipping BLE keyboard has
+    /// one: Windows' keyboard driver writes the lock state here, and a
+    /// "keyboard" whose report map has no output report at all is an oddity for
+    /// its HID parser.  The value is only logged -- this board has no lock LEDs.
+    #[descriptor(uuid = "2908", read = encrypted, value = [0x01, 0x02])]
+    #[characteristic(uuid = "2a4d", write_without_response, permissions(encrypted))]
+    output_leds: u8,
 }
 
 /// GATT Battery Service (`0x180F`): the standard state of charge plus, as a
@@ -463,6 +487,15 @@ pub async fn run(
             .build(),
     );
     info!("BLE: advertising as {}", name);
+    // The ATT MTU a host may use is the packet pool's MTU minus 4.  It is a
+    // build-time constant (`att-mtu-23`/`att-mtu-64` features, see Cargo.toml),
+    // so print what this image can negotiate -- a host that misbehaves above 23
+    // is diagnosed by rebuilding small, not by editing code.
+    info!(
+        "BLE: packet pool MTU {}, so ATT MTU up to {}",
+        trouble_host::config::DEFAULT_PACKET_POOL_MTU,
+        trouble_host::config::DEFAULT_PACKET_POOL_MTU.saturating_sub(4)
+    );
 
     if let Ok(task) = runner_task(stack.runner()) {
         spawner.spawn(task);
@@ -586,6 +619,22 @@ pub async fn run(
         appearance: &appearance::human_interface_device::KEYBOARD,
     })));
 
+    // A host that stops halfway through HID setup is only visible as ATT traffic,
+    // so put a name on the handles once: "read handle 0x0024" then says whether
+    // the host got as far as the report map, the report references or the
+    // notification subscriptions.
+    info!(
+        "HID handles: info 0x{:04x} map 0x{:04x} control 0x{:04x} mode 0x{:04x} kbd 0x{:04x} mouse 0x{:04x} media 0x{:04x} leds 0x{:04x}",
+        server.hid.hid_info.handle(),
+        server.hid.report_map.handle(),
+        server.hid.hid_control_point.handle(),
+        server.hid.protocol_mode.handle(),
+        server.hid.input_keyboard.handle(),
+        server.hid.input_mouse.handle(),
+        server.hid.input_consumer.handle(),
+        server.hid.output_leds.handle(),
+    );
+
     // One half is the split central: it links to the other half and does the
     // typing for both (Miryoku's cross-hand layers need a common engine).
     let peer_address = address_of(other_side(side));
@@ -595,6 +644,12 @@ pub async fn run(
         } else {
             warn!("BLE: split central task already spawned");
         }
+    }
+
+    if let Ok(task) = bond_task(stack, storage) {
+        spawner.spawn(task);
+    } else {
+        warn!("BLE: bond task already spawned");
     }
 
     loop {
@@ -749,6 +804,13 @@ async fn advertise<'values, 'server, C: Controller>(
         &[
             AdStructure::Flags(LE_GENERAL_DISCOVERABLE | BR_EDR_NOT_SUPPORTED),
             AdStructure::IncompleteServiceUuids16(&[service::HUMAN_INTERFACE_DEVICE.to_le_bytes()]),
+            // Appearance (0x19) with 0x03C1 = HID keyboard.  HOGP asks for it in
+            // the advertising data, and since ~Sept 2023 Windows 11 filters BLE
+            // devices out of the pairing UI -- and never binds its HID driver --
+            // when the advertisement carries no appearance.  The GAP service
+            // already has the same value; encoding it here needs `Unknown`
+            // because trouble-host has no `Appearance` variant yet.
+            AdStructure::Unknown { ty: 0x19, data: &[0xC1, 0x03] },
             AdStructure::CompleteLocalName(name.as_bytes()),
         ],
         &mut adv[..],
@@ -766,6 +828,65 @@ async fn advertise<'values, 'server, C: Controller>(
     Ok(conn)
 }
 
+/// Ask the BLE task to forget every stored bond on this half (the Button
+/// layer's clear-bonds key, `BT_CLR` in QMK/ZMK terms).
+pub fn request_clear_bonds() {
+    CLEAR_BONDS.store(true, Ordering::Relaxed);
+}
+
+/// Forget every bond -- RAM, flash and the live links -- so the host has to pair
+/// from scratch.
+///
+/// A host caches the pairing, the GATT database and the parsed HID descriptor
+/// (Windows keeps all three in its registry), so after a firmware change that
+/// touched any of them the stale copy can leave the device "paired" with no
+/// keyboard, or with no HID device at all.  Removing the device on the host side
+/// is the only fix, and it needs this half to forget its copy too: otherwise the
+/// next connection is an encryption attempt with a key the host no longer has.
+async fn clear_bonds(
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    // Collect first: `with_bond_information` lends out the same table that
+    // `remove_bond_information` borrows again.
+    let mut identities: [Option<Identity>; 10] = [const { None }; 10];
+    let mut count = 0u8;
+    stack.with_bond_information(|bonds| {
+        for (slot, bond) in identities.iter_mut().zip(bonds.iter()) {
+            *slot = Some(bond.identity);
+            count = count.saturating_add(1);
+        }
+    });
+    for identity in identities.iter().flatten() {
+        if stack.remove_bond_information(*identity).is_err() {
+            warn!("BLE: could not drop the bond from the security manager");
+        }
+    }
+    // Closing the links makes the host notice instead of holding a link whose
+    // bond no longer exists.
+    for conn in stack.connections() {
+        conn.disconnect();
+    }
+    let mut store = storage.lock().await;
+    match store.erase_all().await {
+        Ok(()) => info!("BLE: forgot {} bond(s), pair again from the host", count),
+        Err(_) => warn!("BLE: could not clear the bond store"),
+    }
+}
+
+/// Poll [`CLEAR_BONDS`] and run [`clear_bonds`] when the key asks for it.
+#[embassy_executor::task(pool_size = 1)]
+async fn bond_task(
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) -> ! {
+    loop {
+        if CLEAR_BONDS.swap(false, Ordering::Relaxed) {
+            clear_bonds(stack, storage).await;
+        }
+        Timer::after_millis(100).await;
+    }
+}
 /// Forget a bond the peer no longer has: RAM first (no `await` in between, so
 /// the security manager cannot be mid-pairing), then the flash entry.
 async fn forget_bond(
@@ -829,7 +950,7 @@ async fn battery_reports(server: &Server<'_>, conn: &GattConnection<'_, '_, Defa
 
 /// Answer GATT requests until the central goes away.
 async fn gatt_events(
-    _server: &Server<'_>,
+    server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
@@ -921,7 +1042,19 @@ async fn gatt_events(
                 // missing line (the request never reached this task) or as a
                 // failed `accept`/`send`.
                 match &event {
-                    GattEvent::Read(e) => info!("BLE: read  handle 0x{:04x}", e.handle()),
+                    GattEvent::Read(e) => info!(
+                        "BLE: read  handle 0x{:04x} (att mtu {})",
+                        e.handle(),
+                        conn.raw().att_mtu()
+                    ),
+                    GattEvent::Write(e) if e.handle() == server.hid.output_leds.handle() => e
+                        .with_data(|_, data| {
+                            info!(
+                                "BLE: write handle 0x{:04x} (lock LEDs 0x{:02x})",
+                                e.handle(),
+                                data.first().copied().unwrap_or(0)
+                            )
+                        }),
                     GattEvent::Write(e) => info!("BLE: write handle 0x{:04x}", e.handle()),
                     GattEvent::NotAllowed(e) => info!("BLE: NOT ALLOWED handle 0x{:04x}", e.handle()),
                     GattEvent::Other(_) => info!("BLE: other request (discovery)"),

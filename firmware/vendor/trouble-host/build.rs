@@ -182,13 +182,14 @@ fn main() {
     }
 
     // A notification holds at most `ATT_MTU - 3` bytes, and `ATT_MTU` here is `PacketPool::MTU - 4`.
-    // When the default-packet-pool-mtu-* is not set, use 512, which is the largest allowed value.
+    //
+    // Upstream falls back to 512 when no `default-packet-pool-mtu-*` feature is
+    // set, but the pool then keeps its 251-byte default: 512-byte notification
+    // buffers on a 251-byte pool hard-fault the XIAO nRF52840 at start-up (the
+    // device comes back in the UF2 bootloader, see PATCHES.md).  Always derive
+    // it from the pool, which is what the value has to fit into anyway.
     let pool = &configs["DEFAULT_PACKET_POOL_MTU"];
-    let notification_mtu = if pool.seen_feature || pool.seen_env {
-        pool.value.saturating_sub(7).min(512)
-    } else {
-        512
-    };
+    let notification_mtu = pool.value.saturating_sub(7).min(512);
     writeln!(
         &mut data,
         "pub const GATT_CLIENT_NOTIFICATION_MTU: usize = {};",

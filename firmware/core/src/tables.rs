@@ -4,7 +4,7 @@
 // (layout data; see firmware/README.md for the generation command).
 
 #[allow(unused_imports)] // the set of helpers depends on the layer data
-use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, sk, ssk, Action, MouseAction,
+use crate::action::{boot, ck, clear_bonds, cons, k, lay, lt, modk, mse, mt, none, sk, ssk, Action, MouseAction,
                    MOD_LALT, MOD_LCTRL, MOD_LGUI, MOD_LSFT, MOD_RALT, MOD_RCTRL, MOD_RGUI, MOD_RSFT};
 use crate::keymap::Layer;
 
@@ -138,7 +138,7 @@ pub static FUN_RIGHT: HandTable = HandTable {
 pub static BUTTON_LEFT: HandTable = HandTable {
     keys: [
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), boot()],
-        [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
+        [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), clear_bonds()],
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
     ],
     thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), boot()],
@@ -146,7 +146,7 @@ pub static BUTTON_LEFT: HandTable = HandTable {
 pub static BUTTON_RIGHT: HandTable = HandTable {
     keys: [
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), boot()],
-        [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), none()],
+        [modk(MOD_LGUI), modk(MOD_LALT), modk(MOD_LCTRL), modk(MOD_LSFT), clear_bonds()],
         [k(0x7A), sk(0x4C), ck(0x49), ssk(0x49), k(0x79)],
     ],
     thumbs: [mse(MouseAction::Btn(3)), mse(MouseAction::Btn(1)), boot()],

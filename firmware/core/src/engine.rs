@@ -172,6 +172,8 @@ pub struct Engine {
     last_consumer: ConsumerReport,
     /// Which half asked for the bootloader, once one has (`None` = nobody).
     boot: Option<Side>,
+    /// Which half asked to forget its stored bonds, once one has.
+    clear_bonds: Option<Side>,
     /// Events waiting for a tap-or-hold decision, oldest first.
     deferred: [Deferred; DEFERRED],
     ndeferred: usize,
@@ -212,6 +214,7 @@ impl Engine {
                 released: false,
             }; DEFERRED],
             ndeferred: 0,
+            clear_bonds: None,
             boot: None,
         }
     }
@@ -261,6 +264,14 @@ impl Engine {
     /// was not sitting in DFU.
     pub fn take_boot(&mut self) -> Option<Side> {
         self.boot.take()
+    }
+
+    /// Which **half** asked to forget its bonds, if any; clears the flag.
+    ///
+    /// Same reasoning as [`Engine::take_boot`]: the peer's matrix runs through
+    /// this engine, and each half owns its own bond store.
+    pub fn take_clear_bonds(&mut self) -> Option<Side> {
+        self.clear_bonds.take()
     }
 
     /// Pop the next queued report.
@@ -566,6 +577,7 @@ impl Engine {
             }
             Action::Layer(l) => self.push_layer(l),
             Action::Bootloader => self.boot = Some(hand_of(idx)),
+            Action::ClearBonds => self.clear_bonds = Some(hand_of(idx)),
             Action::Mouse(_) => self.update_mouse(0),
             Action::Consumer(usage) => {
                 self.consumer = usage;
@@ -588,6 +600,7 @@ impl Engine {
             }
             Action::Layer(l) => self.pop_layer(l),
             Action::Bootloader => {}
+            Action::ClearBonds => {}
             Action::Mouse(_) => self.update_mouse(0),
             Action::Consumer(usage) => {
                 if self.consumer == usage {

@@ -12,8 +12,9 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 
 | piece | state | evidence / notes |
 |---|---|---|
+| Windows host: BLE HID keyboard | **open** — pairs, no keyboard appears | host-side HOGP enumeration, not the stack: see [`docs/windows-hid.md`](docs/windows-hid.md) for what was ruled out (appearance AD, LED output report, stale GATT cache + `BT_CLR`, the "ATT MTU above 23" hypothesis), the boot-time HID handle log, and the next steps to run on Windows.  Linux/Android/macOS work with the same image |
 | USB HID keyboard + mouse (both halves) | **works** | `1209:0001 choc36 keyboard (left/right)`, `event-kbd` + `event-mouse` nodes, `set-vtor` fix (`9b9a762`) |
-| Miryoku engine, faithful two-hand mapping | **works** | 18 host tests (`cd core && cargo test`); the single local `Mode::Solo` mapping was removed -- the keymap is upstream Miryoku (thumb on one hand layers the *other* hand), and `examples/split_map.rs` prints it |
+| Miryoku engine, faithful two-hand mapping | **works** | 19 host tests (`cd core && cargo test`), plus the tap-hold feature suites; the single local `Mode::Solo` mapping was removed -- the keymap is upstream Miryoku (thumb on one hand layers the *other* hand), and `examples/split_map.rs` prints it |
 | DFU / UF2 updates | **works** | flashed left (USB), left (BLE), right via `XIAO-SENSE` drive; `GPREGRET=0x57` entry verified |
 | BLE stack up (MPSL + SDC + trouble-host) | **works** | scans as `choc36 left` `[FF:E4:05:08:8F:FF]` |
 | GATT HID service discovered by the host | **works** | BlueZ: `Connected: yes`, `UUID 00001812`, `ServicesResolved` |

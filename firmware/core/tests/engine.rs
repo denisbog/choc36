@@ -425,6 +425,22 @@ fn bootloader_request_names_the_half_it_was_pressed_on() {
     assert_eq!(e.take_boot(), Some(Side::Left));
 }
 
+/// The clear-bonds key sits on the Button layer's innermost home-row key, and
+/// names the half it was pressed on for the same reason BOOT does: each half
+/// owns its own bond store.
+#[test]
+fn clear_bonds_request_names_the_half_it_was_pressed_on() {
+    for hand in [Side::Left, Side::Right] {
+        let mut e = new();
+        press_on(&mut e, 0, hand, 2, 0, true); // Button (Z / /)
+        e.tick(TAPPING_TERM_MS + 10);
+        press_on(&mut e, 220, hand, 1, 4, true); // innermost home-row key
+        assert_eq!(e.take_clear_bonds(), Some(hand));
+        assert_eq!(e.take_clear_bonds(), None, "the flag clears");
+        assert_eq!(e.take_boot(), None, "BOOT is a different key");
+    }
+}
+
 // ------------------------------------------------------------- peer handling
 
 #[test]

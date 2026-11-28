@@ -74,6 +74,7 @@ HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # ... with any key, same hand included
 CHORDAL_HOLD=1 HOLD_TRIGGER_ON_RELEASE=1 ./build.sh
                                        # decide on release: a quick roll types both
                                        # characters, in order; chords stay cross-hand
+FEATURES=att-mtu-124 ./build.sh left ble  # small ATT MTU (Windows HID experiment)
 ```
 
 Manual build:
@@ -522,7 +523,7 @@ INS  END  PGUP PGDN HOME     `  1  2  3  \            ~  !  @  #  |
 ```
 BUTTON (hold the bottom-outer pinky)
 UNDO SDEL C+INS S+INS BOOT*      * = DFU bootloader
-G    A    C    S    ·
+G    A    C    S    BT_CLR†      † = forget this half's Bluetooth bonds
 UNDO SDEL C+INS S+INS REDO
 ```
 
@@ -561,8 +562,8 @@ LED/log says `split link down: this half keeps only its own keys`.
 safety, cross-hand home-row mods (`Ctrl` on the left + a key on the right), each
 thumb layer landing on the *other* hand, `Button`, mouse, media, bootloader key
 and peer-loss safety — and, with the tap-hold features on, what each one does to
-a roll and to a nested tap (18 tests default, 21 with `chordal-hold`, 22 with
-`hold-trigger-on-release`, 25 with both).  `cargo run -p miryoku-core --example
+a roll and to a nested tap (19 tests default, 22 with `chordal-hold`, 23 with
+`hold-trigger-on-release`, 26 with both).  `cargo run -p miryoku-core --example
 split_map` prints the whole map.
 
 ### Thumbs
@@ -759,14 +760,36 @@ subscribed): `bluetoothctl remove <addr>` and pair again.  `hidp` is *not*
 involved — that module is for classic HIDP (an AnnePro2 and friends); HOGP goes
 through BlueZ + `uhid`.
 
-On hardware the stack comes up, the HID service is discovered and the link now
-stays up (the first BLE image dropped right after service discovery).  The
-fixes are the spawned BLE tasks, the USBD interrupt priority, the larger L2CAP
-buffers and the connection-parameter request; the left half runs that image.
-HID notifications are still blocked on this host: BlueZ reads/CCCD writes fail
-with ATT `0x0e`, so use a phone/tablet or wait for the GATT fix.  See
-[`TASKS.md`](TASKS.md) for the hardware log, the `0x0e` debug steps and the DFU
-checklist used for every firmware change.
+On hardware the stack comes up, the HID service is discovered and the link stays
+up (the first BLE image dropped right after service discovery).  The fixes are
+the spawned BLE tasks, the USBD interrupt priority, the larger L2CAP buffers and
+the connection-parameter request; see [`TASKS.md`](TASKS.md) for the hardware
+logs and the DFU checklist used for every firmware change.
+
+### A host that pairs but never registers a keyboard (Windows)
+
+Linux, Android, iOS and macOS have been happy with this image; Windows wants a
+little more, and it has one long-standing bug.  In order of likelihood (the full
+hand-off note, with the evidence collected so far and the next steps to take on
+Windows, is [`docs/windows-hid.md`](docs/windows-hid.md)):
+
+| suspect | what it looks like | what to do |
+|---|---|---|
+| **No appearance in the advertising data** | since ~Sept 2023 Windows 11 filters BLE devices whose advertisement has no `Appearance` (AD type `0x19`); the device is awkward to pair and its HID driver is never bound | fixed: the adv packet now carries `0x03C1` (HID keyboard) beside the HID service UUID |
+| **ATT MTU above 23** (reported Windows bug) | Windows pairs, Device Manager shows a Bluetooth device but no `HID Keyboard`, and the ATT log stops right after the report-map read: Windows has been reported to hand its HID driver only the *first segment* of the report map when the ATT MTU is above 23 (Nordic DevZone, "Windows 10 driver error with BLE HID devices") | **not reachable here, and therefore not the cause:** an ATT MTU of 23 needs a 27-byte packet pool, but the LESC pairing public-key exchange is a 69-byte L2CAP PDU, so a pool below 69 cannot even pair -- `FEATURES=att-mtu-23` and `att-mtu-64` were tried on the left half and the host dropped the link with `InsufficientSpace` before `BLE: link encrypted`.  The smallest build that still pairs is `FEATURES=att-mtu-124` (ATT MTU 124), so look at the appearance/cache rows instead |
+| **No keyboard LED output report** | HOGP calls output reports optional, but every shipping BLE keyboard has one and Windows' `kbdhid` writes the lock state to it; a "keyboard" without one is an oddity for its HID parser | fixed: report ID 1 has a one-byte output report now, logged as `BLE: write handle … (lock LEDs 0x..)` |
+| **Stale host-side cache** | it worked once, then a firmware update changed the GATT database or the report map: Windows keeps the pairing, the GATT cache and the parsed HID descriptor in its registry | on the keyboard hold **Button** + the innermost home-row key (`BT_CLR`) to forget its bonds, then remove the device in Windows (Device Manager → show hidden devices → the keyboard → uninstall) and pair again |
+| **Bond mismatch** | Windows says `Paired: yes`, but the log shows a fresh pairing or a `MIC failure`, and the encrypted HID attributes stay unreadable | same `BT_CLR` + remove the device, pair again |
+| **The half is asleep** | after two minutes without a key the half *pauses advertising* (light sleep, `crate::power`), and ten minutes later it is in System OFF: Windows finds nothing to pair with, and an existing link is not re-established | press any key on the keyboard first (that is the wake-up), then pair/connect |
+
+The firmware logs what the host does, which is how to tell these apart: one
+`HID handles: info 0x…. map 0x…. kbd 0x…. leds 0x….` line at boot, then
+`BLE: read handle 0x…. (att mtu N)` / `BLE: write handle 0x….` per request,
+plus `BLE: pairing complete` and `BLE: link encrypted`.  If Windows never reads
+the report map, the problem is host-side enumeration (appearance, cache); if it
+reads the map and stops before the CCCD writes, it could not parse it (MTU,
+descriptor); if the CCCDs are written and `sent the initial keyboard report`
+appears, Windows has bound HID and the problem is further downstream.
 
 ## Bluetooth split link
 
@@ -876,7 +899,7 @@ Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant
 |---|---|
 | no USB device at all, LED dark | `set-vtor` missing from `cortex-m-rt`, or the image is not linked at `0x27000` |
 | no USB device, LED blinking | host side: try another port/cable; check `dmesg` |
-| board comes up as a `XIAO-SENSE` drive instead of a keyboard | bootloader rejected the app record: flash the `.uf2` (see [SWD / probe-rs](#swd--probe-rs)) |
+| board comes up as a `XIAO-SENSE` drive instead of a keyboard | bootloader rejected the app record, or the app panicked/ faulted at start-up and the handlers put it back into DFU (see [SWD / probe-rs](#swd--probe-rs)); a small packet pool without a matching `GATT_CLIENT_NOTIFICATION_MTU` used to do exactly this -- see `vendor/trouble-host/PATCHES.md` |
 | USB device appears, no keys | diode orientation (see [Hardware](#hardware)); check `ROW*` pull direction |
 | some keys dead | a column or row net unsoldered: `../tools/measure_fp.py` and the schematic give the pad |
 | wrong key for the same physical position | wrong `SIDE`: rebuild with `--features right` |

@@ -682,6 +682,25 @@ async fn main(_spawner: Spawner) {
                 }
             }
 
+            // A clear-bonds request (Button layer + the innermost home-row key)
+            // only makes sense on the half it was pressed on: each half owns its
+            // own bond store, and a half can only clear its own.
+            if let Some(side) = engine.take_clear_bonds() {
+                if side != SIDE {
+                    debug!(
+                        "clear bonds requested from the {} half, ignored here",
+                        if side == Side::Right { "right" } else { "left" }
+                    );
+                } else {
+                    #[cfg(feature = "ble")]
+                    {
+                        ble::request_clear_bonds();
+                    }
+                    #[cfg(not(feature = "ble"))]
+                    info!("clear bonds: nothing to clear without Bluetooth");
+                }
+            }
+
             // ---- two-stage idle sleep (`power.rs`)
             //
             // 1. two minutes without a key: **light sleep** -- the matrix scan,
