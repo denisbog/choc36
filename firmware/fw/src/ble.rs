@@ -1094,8 +1094,41 @@ async fn notify_reports(
         Err(_) => warn!("BLE: initial consumer report failed"),
     }
 
+    // The three announces above are weak: `Characteristic::notify_raw` returns
+    // `Ok(())` when the connection has not written the CCCD, so "sent the initial
+    // keyboard report" appears even for a host that never subscribed -- which is
+    // exactly the "pairs, no keys" case.  Track the subscription itself and log
+    // every change: `true` means the host wrote 0x0001 to the CCCD of the
+    // keyboard report, i.e. it wants notifications.
+    let mut subscribed = server.hid.input_keyboard.should_notify(conn);
+    info!("BLE: host subscribed to the keyboard report: {}", subscribed);
+
     loop {
-        match reports.receive().await {
+        // Poll the CCCD as well as the reports: a host that subscribes *after*
+        // connecting (Windows takes ~30 s to bind `kbdhid`) has to show up in the
+        // log before the first key press, not after it.
+        let report = match embassy_futures::select::select(
+            reports.receive(),
+            Timer::after_millis(2_000),
+        )
+        .await
+        {
+            embassy_futures::select::Either::First(report) => report,
+            embassy_futures::select::Either::Second(()) => {
+                let now = server.hid.input_keyboard.should_notify(conn);
+                if now != subscribed {
+                    subscribed = now;
+                    info!("BLE: host keyboard subscription is now {}", now);
+                }
+                continue;
+            }
+        };
+        let now = server.hid.input_keyboard.should_notify(conn);
+        if now != subscribed {
+            subscribed = now;
+            info!("BLE: host keyboard subscription is now {}", now);
+        }
+        match report {
             // Muted: a peer is subscribed and types for both halves.
             _ if MUTED.load(Ordering::Relaxed) => {}
             Report::Keyboard(r) => {
