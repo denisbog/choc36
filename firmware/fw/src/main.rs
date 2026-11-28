@@ -148,8 +148,13 @@ impl RequestHandler for HidControl {
     }
 }
 
-/// Length of the USB serial string: `choc36-left-` plus 16 hex digits.
-const SERIAL_LEN: usize = 28;
+/// Length of the USB serial string: `choc36-right-` (13 bytes) plus 16 hex
+/// digits, i.e. 29 -- the left prefix is one byte shorter.  Sized with slack so
+/// a longer prefix can never run past the end: writing 28 in the first version
+/// of this panicked on the *right* half only (index out of bounds), and the
+/// panic handler turns that into a board that comes back as `XIAO-SENSE`
+/// instead of a keyboard.
+const SERIAL_LEN: usize = 32;
 
 /// Build the per-board, per-half USB serial number into `buf`.
 ///
@@ -168,6 +173,10 @@ fn usb_serial<'a>(buf: &'a mut [u8; SERIAL_LEN], side: Side) -> &'a str {
         Side::Right => b"choc36-right-",
     };
     buf[..prefix.len()].copy_from_slice(prefix);
+
+    // The prefix plus 16 hex digits has to fit; a static assertion would need a
+    // const per branch, and this is start-up code where an assert is cheap.
+    assert!(prefix.len() + 16 <= SERIAL_LEN, "USB serial buffer too small");
 
     let mut n = prefix.len();
     for word in [pac::FICR.deviceid(0).read(), pac::FICR.deviceid(1).read()] {
