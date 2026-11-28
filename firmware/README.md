@@ -33,6 +33,24 @@ firmware/
 └── tools/uf2.py              raw binary -> UF2
 ```
 
+## Architecture
+
+A seven-page tour of how the firmware is put together — boot chain, the executor
+and its tasks, the scan → engine → output path, the BLE stack (controller, GATT,
+bonds, split link), USB, power, the LED language, the flash map, the build
+matrix, and the constraints that look incidental but are not:
+
+```sh
+typst compile docs/architecture.typ   # -> docs/architecture.pdf
+```
+
+The source is [`docs/architecture.typ`](docs/architecture.typ) (Typst, so the
+diagrams and the syntax-highlighted snippets stay in the same file as the prose
+and the diff of a change is readable).  The other write-ups are
+[`docs/system-off-wake.md`](docs/system-off-wake.md) (why the radio must be shut
+down before `SYSTEMOFF`) and [`docs/windows-hid.md`](docs/windows-hid.md) (what
+Windows' HOGP silently requires).
+
 ## Hardware
 
 | signal | nRF pin | XIAO pad | notes |
