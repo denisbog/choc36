@@ -329,16 +329,22 @@ struct HidService {
     #[characteristic(uuid = "2a4e", read, write_without_response, value = 1, permissions(encrypted))]
     protocol_mode: u8,
     /// Keyboard report: modifiers, reserved, six key codes (report ID 1).
+    ///
+    /// `read` is not optional in practice: Windows' HOGP reads each report's
+    /// current value while it sets the collection up, and a `notify`-only report
+    /// makes that read fail.  Windows then binds `kbdhid`, creates the HID
+    /// children, reports no problem anywhere -- and never subscribes to a single
+    /// report, so every keystroke is dropped in silence.
     #[descriptor(uuid = "2908", read = encrypted, value = [0x01, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 8], permissions(encrypted))]
     input_keyboard: [u8; 8],
     /// Mouse report: buttons, dx, dy, wheel (report ID 2).
     #[descriptor(uuid = "2908", read = encrypted, value = [0x02, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 4], permissions(encrypted))]
     input_mouse: [u8; 4],
     /// Consumer Control report: volume / transport (report ID 3).
     #[descriptor(uuid = "2908", read = encrypted, value = [0x03, 0x01])]
-    #[characteristic(uuid = "2a4d", notify, permissions(encrypted))]
+    #[characteristic(uuid = "2a4d", read, notify, value = [0u8; 2], permissions(encrypted))]
     input_consumer: [u8; 2],
 }
 
