@@ -2,11 +2,14 @@
 
 Living hand-off note.  Update it when something moves.  Last update: ~~BLE HID
 is blocked~~ — **pairing + encryption are implemented and the keyboard works
-wirelessly**.  The old ATT `0x0e` was never a broken attribute server: BlueZ
-refuses to read or subscribe on an unencrypted HID link, drops the connection
-with HCI `0x05` (authentication failure) and reports the aborted operation as
-ATT `0x0e`.  Also added since: reset into the bootloader over USB, defmt logging
-over a USB serial interface (no probe needed), and bond storage in flash.
+wirelessly**, on Windows too.  The old ATT `0x0e` was never a broken attribute
+server: BlueZ refuses to read or subscribe on an unencrypted HID link, drops the
+connection with HCI `0x05` (authentication failure) and reports the aborted
+operation as ATT `0x0e`.  Also added since: reset into the bootloader over USB,
+defmt logging over a USB serial interface (no probe needed), bond storage in
+flash, and the two Windows requirements found by bisecting on a Windows 11 box
+(report characteristics need `read`, the advertisement needs `Appearance` -- see
+[`docs/windows-hid.md`](docs/windows-hid.md)).
 
 ## Where we are
 
@@ -27,6 +30,8 @@ over a USB serial interface (no probe needed), and bond storage in flash.
 | two-stage idle sleep | **both stages work on hardware; the deep stage had a real bug — System OFF with the SoftDevice Controller/MPSL still enabled left the left half unable to wake at random.  Fixed: `sdc_disable` + `mpsl_uninit` before `SYSTEMOFF`, an unconditional link teardown and a dropped advertising set.  Write-up with Nordic's references: [`docs/system-off-wake.md`](docs/system-off-wake.md)** | `fw/src/power.rs` + the sleep block in `main.rs`.  2 min idle -> *light sleep*: matrix scan, LED, BLE advertisement and split-link retry park, RAM/links/USB stay, GPIOTE **PORT event** on the matrix `SENSE` lines wakes it and **the key is typed** (`light sleep over: a key press woke the half (and is typed)`, seen on hardware 2025-11-14).  10 min more -> *deep sleep*: System OFF ~1.5 uA, wake = boot (log verified earlier: `BLE: closing the link for sleep` / `idle … sleeping (System OFF)` / `woke from deep sleep …` from `GPREGRET2`) |
 | bond store (multi-peer) + `BondLost` cleanup | **works on hardware** | keyed by `Address::to_bytes`, old `()` record migrated at boot, boots log `restored 1 stored bond(s)` then `… 2 …` once the split link pairs; `BondLost` deletes RAM+flash when no new bond follows |
 | split link encryption | **works on hardware** | `ff11` is `permissions(encrypted)`; the left half pairs (Just Works, bonded) before subscribing — log `BLE: split link encrypted`, and both halves keep working with each other muted/split |
+| Windows host (HID over GATT) | **works, verified 2026-11-28** | two silent failures, both fixed: the report characteristics were `notify` only (Windows reads each report's value while setting the collection up, silently never subscribes, and drops every keystroke -- they are `read, notify` now, as Zephyr/ZMK declare) and the advertisement had no `Appearance` (Windows 11 filters those out of the pairing UI).  Also: the CCCD values are stored with the bond and restored at connect, because Windows writes them once and never again; the bond store heals instead of reporting itself unreadable for ever.  Evidence, the bisect table and the log lines: [`docs/windows-hid.md`](docs/windows-hid.md) |
+| USB on Windows | **works, verified 2026-11-28** | the serial is per board and per half (`choc36-left-<16 hex>` from `FICR.DEVICEID`), so two halves on one PC are two devices instead of one colliding instance; `SET_REPORT` for the lock-LED output report is accepted instead of stalled |
 | latest image (both halves, USB + BLE) | **flashed and running** | `dist/choc36-{left,right}-ble.uf2`, ≈243 kB payload / ≈475 kB UF2 each (security stack is big); right flashed 2025-11-14 with `tools/flash.sh right` |
 
 Current board state: **both halves run the current image and are paired.**

@@ -730,6 +730,31 @@ wirelessly on its own:
   Connection interval tuning is just the 15–30 ms request above; peripheral
   latency is still to do.
 
+### Windows
+
+Windows works, but it needs two things in the HID service that Linux, Android
+and macOS do not insist on -- and it fails **silently** without either, so both
+are worth knowing about before touching this code:
+
+* **the report characteristics must be `read, notify`**, not `notify` alone.
+  Windows' HOGP reads each report's current value while it sets the collection
+  up; if that read fails it still creates the HID device, still binds `kbdhid`,
+  reports no error anywhere -- and never subscribes to a single report, so every
+  keystroke is dropped (`notify_raw` returns `Ok(())` regardless, so the log looks
+  healthy).  Zephyr and ZMK declare `READ | NOTIFY` for the same reason.
+* **the advertisement must carry `Appearance`** (AD type `0x19`, `0x03C1` = HID
+  keyboard).  Since ~Sept 2023 Windows 11 filters devices without it out of the
+  pairing UI, which shows up as "could not pair" and a red blink.
+
+Two durability facts about Windows also shape the code: it writes the CCCD values
+once, at pairing, and never again (so they are stored next to the bond and
+restored on connect), and it caches the whole GATT database per device *address*
+and does not re-discover on a reconnect (so after changing the attribute table,
+remove the device in Windows and pair again).
+
+[`docs/windows-hid.md`](docs/windows-hid.md) has the details, the table of what
+was ruled out on the way, and the log lines to look at.
+
 ### Testing the BLE image
 
 ```sh
@@ -884,3 +909,6 @@ Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant
 | BLE link drops right after connecting, ATT `0x0e` on every read | the link is not encrypted: pair the device (BLE HID is `permissions(encrypted)`), otherwise BlueZ refuses GATT work and drops with HCI `0x05` |
 | log says `Long term key request reply failed, no long term key` | the host kept its bond but the half has none (fresh or wiped bond store): unpair on the host (`bluetoothctl remove <addr>`) and pair again |
 | paired, but no `choc36 …` input node appears | the host's HOGP plugin did not bind: check `ServicesResolved`, re-pair, or restart `bluetoothd` |
+| Windows: "could not pair", LED blue → red → blue | the advertisement has no `Appearance` (AD `0x19`): Windows 11 filters the device out of the pairing UI without it (see [`docs/windows-hid.md`](docs/windows-hid.md)) |
+| Windows: pairs, `HID Keyboard Device` present and healthy, nothing types | the HID report characteristics are `notify` only.  Windows reads each report's value while setting the collection up, silently gives up when that read fails, and never subscribes -- the report characteristics must be `read, notify` (see [`docs/windows-hid.md`](docs/windows-hid.md)) |
+| Windows: types, then stops after a power cycle or a reflash | the host does not re-write the CCCDs on a reconnect, and the half lost them with the reboot: they are stored next to the bond and restored at connect (`save_cccd`/`restore_cccd`); the boot log says `restored the host's saved subscriptions` when that works |
