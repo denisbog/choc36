@@ -669,8 +669,7 @@ pub async fn run(
     // One half is the split central: it links to the other half and does the
     // typing for both (Miryoku's cross-hand layers need a common engine).
     let peer_address = address_of(other_side(side));
-    // `--features no-split` leaves this out on purpose (see `Cargo.toml`).
-    if side == SPLIT_CENTRAL && !cfg!(feature = "no-split") {
+    if side == SPLIT_CENTRAL {
         if let Ok(task) = split_central_task(stack, peer_address, storage) {
             spawner.spawn(task);
         } else {
@@ -848,30 +847,15 @@ async fn advertise<'values, 'server, C: Controller>(
         ],
         &mut adv[..],
     )?;
-    info!("BLE: asking the controller for an advertising set ({=str})", name);
-    let advertiser = match embassy_time::with_timeout(
-        embassy_time::Duration::from_secs(2),
-        peripheral.advertise(
+    let advertiser = peripheral
+        .advertise(
             &Default::default(),
             Advertisement::ConnectableScannableUndirected {
                 adv_data: &adv[..len],
                 scan_data: &[],
             },
-        ),
-    )
-    .await
-    {
-        Ok(Ok(advertiser)) => advertiser,
-        Ok(Err(e)) => {
-            warn!("BLE: advertising set could not be created: {:?}", e);
-            return Err(e);
-        }
-        Err(_) => {
-            warn!("BLE: advertising set was not created within 2 s");
-            return Err(BleHostError::BleHost(trouble_host::Error::Timeout));
-        }
-    };
-    info!("BLE: advertising, waiting for a central");
+        )
+        .await?;
     let conn = advertiser.accept().await?.with_attribute_server(server)?;
     Ok(conn)
 }

@@ -755,6 +755,30 @@ remove the device in Windows and pair again).
 [`docs/windows-hid.md`](docs/windows-hid.md) has the details, the table of what
 was ruled out on the way, and the log lines to look at.
 
+### Linux
+
+Nothing extra is needed for BlueZ: a clean host (`bluetoothctl remove <addr>`,
+so there is no stale bond or GATT cache) pairs, encrypts and subscribes, and the
+kernel binds HOGP through uhid — `choc36 left Keyboard` / `… Mouse` show up in
+`/proc/bus/input/devices`, **not** in `/dev/input/by-id/` (a BLE device has no
+USB bus to build that name from).
+
+The trap worth knowing: a connect attempt against a half that is *not
+advertising* (light sleep, two idle minutes on battery) does not fail fast, and
+cancelling it leaves a pending `le_create_conn` in the host adapter.  From then
+on everything fails — `AuthenticationRejected` on `pair`, `InProgress` on
+`scan on`, `Input/output error` on `connect` — while the firmware logs nothing at
+all, which reads exactly like a broken image.  Cycle the adapter, then press a
+key on the half first:
+
+```sh
+bluetoothctl power off; sleep 2; bluetoothctl power on
+bluetoothctl pair FF:E4:05:08:8F:FF
+```
+
+[`docs/linux-hid.md`](docs/linux-hid.md) has the measured sequence and the
+symptom table.
+
 ### Testing the BLE image
 
 ```sh
@@ -912,3 +936,5 @@ Edit `tools/gen_tables.py` to switch the base alphas, the clipboard variant
 | Windows: "could not pair", LED blue → red → blue | the advertisement has no `Appearance` (AD `0x19`): Windows 11 filters the device out of the pairing UI without it (see [`docs/windows-hid.md`](docs/windows-hid.md)) |
 | Windows: pairs, `HID Keyboard Device` present and healthy, nothing types | the HID report characteristics are `notify` only.  Windows reads each report's value while setting the collection up, silently gives up when that read fails, and never subscribes -- the report characteristics must be `read, notify` (see [`docs/windows-hid.md`](docs/windows-hid.md)) |
 | Windows: types, then stops after a power cycle or a reflash | the host does not re-write the CCCDs on a reconnect, and the half lost them with the reboot: they are stored next to the bond and restored at connect (`save_cccd`/`restore_cccd`); the boot log says `restored the host's saved subscriptions` when that works |
+| Linux: `pair` fails with `AuthenticationRejected`, then `scan on` says `InProgress` and `connect` says `Input/output error` | not the keyboard: an earlier connect attempt was cancelled (typically against a half that was not advertising), leaving a pending `le_create_conn` in the host adapter.  `bluetoothctl power off; sleep 2; bluetoothctl power on`, wake the half with a key press, pair again (see [`docs/linux-hid.md`](docs/linux-hid.md)) |
+| Linux: nothing types on the cable while the half is paired over BLE | by design: a connected central wins over USB (see [Bluetooth](#bluetooth-hid-over-gatt)) — disconnect or unpair to type over the cable |
