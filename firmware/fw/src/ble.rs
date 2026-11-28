@@ -228,10 +228,55 @@ impl sequential_storage::map::Key for BondKey {
 /// touched at start-up and when a bond appears or goes away).
 type BondStorage<'a> = MapStorage<BondKey, Flash<'a>, Cache<Uncached, Uncached, Uncached, BondKey>>;
 
+/// A peer's client attribute table, i.e. the CCCD values it wrote: which
+/// notifications it asked for.  `ClientAttTable::raw()` gives exactly these
+/// bytes, and `ClientAttTableView::try_from_raw` takes them back.
+#[derive(Serialize, Deserialize, Clone)]
+struct StoredCccd(heapless::Vec<u8, { trouble_host::config::CLIENT_ATT_TABLE_SIZE }>);
+
 /// Bond information as stored in flash (postcard-serialised).
+///
+/// The CCCD table is stored *with* the bond because that is the only moment the
+/// keys and the subscriptions belong together: Windows keeps its CCCD values per
+/// bond in the registry and does **not** rewrite them on a reconnect, while this
+/// side keeps them in RAM only -- so a half that lost them (a reflash, a power
+/// cycle) silently drops every notification (`notify_raw` returns `Ok(())` when
+/// the connection has no subscription) and the host shows "paired" with a
+/// keyboard that does nothing.  Measured on the Windows box: after a reset the
+/// bond is restored and the link re-encrypts, but
+/// `BLE: host subscribed to the keyboard report: false` until the CCCD values are
+/// restored here.
 #[derive(Serialize, Deserialize)]
-struct StoredBond(BondInformation);
+struct StoredBond {
+    /// [`BOND_RECORD_VERSION`], checked after deserialising: postcard is not
+    /// self-describing, so a record written before the CCCD table was added here
+    /// decodes into *something* instead of failing.  A record without the marker
+    /// is dropped and the store rewritten (`restore_bonds`), which costs one
+    /// re-pairing and avoids silently keeping a half-broken bond.
+    version: u8,
+    bond: BondInformation,
+    /// Absent until the host subscribes for the first time.
+    cccd: Option<StoredCccd>,
+}
 impl PostcardValue<'_> for StoredBond {}
+
+/// Marker in [`StoredBond::version`].
+const BOND_RECORD_VERSION: u8 = 0xb1;
+
+impl StoredBond {
+    const fn new(bond: BondInformation) -> Self {
+        Self {
+            version: BOND_RECORD_VERSION,
+            bond,
+            cccd: None,
+        }
+    }
+
+    /// True if this record was written by an image with the same layout.
+    const fn readable(&self) -> bool {
+        self.version == BOND_RECORD_VERSION
+    }
+}
 
 /// Connection parameters requested once a central connects.
 ///
@@ -520,32 +565,39 @@ pub async fn run(
     let flash = Flash::take(mpsl, nvmc);
     let mut map_storage =
         MapStorage::<BondKey, _, _>::new(flash, MapConfig::new(BOND_FLASH), Cache::new_uncached());
-    let mut data_buffer = [0u8; 128];
+    let mut data_buffer = [0u8; 256];
     // `fetch_all_items` yields *superseded* records too (sequential-storage is an
     // append-only log), and a stale LTK is poison: every later connection dies
     // with a MIC failure while the host refuses to re-pair.  So keep only the
     // newest value per key, and rewrite the store if anything was superseded or
     // written by the old single-slot format.
     const SLOTS: usize = 8;
-    let mut found: [Option<(BondKey, BondInformation)>; SLOTS] = [const { None }; SLOTS];
+    let mut found: [Option<(BondKey, StoredBond)>; SLOTS] = [const { None }; SLOTS];
     let mut stale = false;
     let mut unreadable = false;
     match map_storage.fetch_all_items(&mut data_buffer).await {
         Ok(mut items) => loop {
             match items.next::<StoredBond>(&mut data_buffer).await {
-                Ok(Some((key, StoredBond(bond)))) => {
+                Ok(Some((key, record))) => {
+                    if !record.readable() {
+                        // A record from an image whose layout differed: drop it,
+                        // the store is rewritten below.
+                        warn!("BLE: dropping a bond record written by an older image");
+                        stale = true;
+                        continue;
+                    }
                     if key == BondKey::LEGACY {
                         // One bond from the single-slot format: keep the value,
                         // the store gets rewritten below.
                         stale = true;
                     } else if let Some(slot) = found.iter_mut().find(|s| matches!(s, Some((k, _)) if *k == key)) {
                         // Same key twice: the older value is superseded.
-                        *slot = Some((key, bond));
+                        *slot = Some((key, record));
                         stale = true;
                         continue;
                     }
                     if let Some(slot) = found.iter_mut().find(|s| s.is_none()) {
-                        *slot = Some((key, bond));
+                        *slot = Some((key, record));
                     }
                 }
                 Ok(None) => break,
@@ -578,9 +630,9 @@ pub async fn run(
         // deleted bond on the next boot.
         info!("BLE: compacting the bond store ({} bond(s))", count);
         if map_storage.erase_all().await.is_ok() {
-            for (key, bond) in found.iter().flatten() {
+            for (key, record) in found.iter().flatten() {
                 if map_storage
-                    .store_item(&mut data_buffer, key, &StoredBond(bond.clone()))
+                    .store_item(&mut data_buffer, key, record)
                     .await
                     .is_err()
                 {
@@ -592,8 +644,8 @@ pub async fn run(
         }
     }
     let mut restored = 0u8;
-    for (_, bond) in found.iter().flatten() {
-        match stack.add_bond_information(bond.clone()) {
+    for (_, record) in found.iter().flatten() {
+        match stack.add_bond_information(record.bond.clone()) {
             Ok(()) => restored = restored.saturating_add(1),
             // `HostResources::BONDS` (10) caps what the stack holds.
             Err(_) => warn!("BLE: more stored bonds than the stack can hold"),
@@ -715,6 +767,10 @@ async fn serve(
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
     reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
 ) {
+    // Before anything else: put back the subscriptions this peer asked for in an
+    // earlier session (see [`StoredBond`] -- Windows does not repeat the CCCD
+    // writes on a reconnect, so without this a reboot silently stops the typing).
+    restore_cccd(server, conn, storage).await;
     let gatt = gatt_events(server, conn, stack, storage);
     let hid = notify_reports(server, conn, reports);
     let split = split_serve(server, conn);
@@ -907,9 +963,12 @@ async fn gatt_events(
                 if let Some(bond) = bond {
                     let identity = bond.identity;
                     let key = BondKey::of(&identity);
-                    let mut data_buffer = [0u8; 128];
+                    let mut data_buffer = [0u8; 256];
                     let mut store = storage.lock().await;
-                    match store.store_item(&mut data_buffer, &key, &StoredBond(bond)).await {
+                    // A (re)pairing starts a fresh table: the old subscriptions
+                    // belong to a bond that no longer exists.
+                    let record = StoredBond::new(bond);
+                    match store.store_item(&mut data_buffer, &key, &record).await {
                         Ok(()) => info!("BLE: bond stored in flash"),
                         Err(_) => warn!("BLE: could not store the bond"),
                     }
@@ -931,6 +990,10 @@ async fn gatt_events(
                 info!("BLE: link encrypted");
                 // A stored bond re-encrypted on reconnect: trusted link.
                 signal_led(LedEvent::Paired);
+                // The identity address is only guaranteed to be resolved once the
+                // link is encrypted, so try the CCCD restore again here (the first
+                // attempt runs at connect time).
+                restore_cccd(server, conn, storage).await;
             }
             // The serving half asks for a HID-friendly connection interval; the
             // central has to answer, or the request is dropped (and the link then
@@ -955,6 +1018,21 @@ async fn gatt_events(
             }
             GattConnectionEvent::PhyUpdated { .. } => info!("BLE: phy updated"),
             GattConnectionEvent::Gatt { event } => {
+                // A CCCD write is the host asking for notifications.  Windows
+                // answers that once, at pairing, and then relies on its own copy
+                // for ever, so it has to be stored next to the bond -- see
+                // [`StoredBond`].
+                let cccd_write = match &event {
+                    GattEvent::Write(e)
+                        if server.table().uuid(e.handle())
+                            == Some(Uuid::Uuid16(
+                                descriptors::CLIENT_CHARACTERISTIC_CONFIGURATION.to_le_bytes(),
+                            )) =>
+                    {
+                        Some(())
+                    }
+                    _ => None,
+                };
                 // Log every request: the HID `0x0e` failure shows up here as a
                 // missing line (the request never reached this task) or as a
                 // failed `accept`/`send`.
@@ -976,9 +1054,82 @@ async fn gatt_events(
                     Ok(reply) => reply.send().await,
                     Err(_) => warn!("BLE: gatt accept failed"),
                 };
+                if cccd_write.is_some() {
+                    save_cccd(server, conn, storage).await;
+                }
             }
             _ => {}
         }
+    }
+}
+
+/// Re-apply the CCCD values this peer wrote in an earlier session.
+///
+/// The table lives in RAM (one slot per bonded peer, kept across a disconnect but
+/// not across a reboot), while Windows keeps *its* copy per bond and does not
+/// repeat the writes on a reconnect.  Restoring it here is what makes the
+/// keyboard type after a reflash or a power cycle.
+async fn restore_cccd(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    let key = BondKey(conn.raw().peer_identity().addr.to_bytes());
+    let mut data_buffer = [0u8; 256];
+    let record = {
+        let mut store = storage.lock().await;
+        match store.fetch_item::<StoredBond>(&mut data_buffer, &key).await {
+            Ok(Some(record)) => record,
+            _ => return,
+        }
+    };
+    let Some(cccd) = record.cccd else {
+        return;
+    };
+    match ClientAttTableView::try_from_raw(&cccd.0) {
+        Ok(view) => {
+            server.set_client_att_table(conn.raw(), &view);
+            info!("BLE: restored the host's saved subscriptions");
+        }
+        // Saved by an image with a different GATT layout: the handles would point
+        // at the wrong attributes, so drop it instead of guessing -- the host has
+        // to re-pair, which rewrites the CCCDs.
+        Err(_) => warn!("BLE: saved subscriptions unreadable, ignoring them"),
+    }
+}
+
+/// Persist this peer's CCCD table next to its bond (see [`StoredBond`]).
+async fn save_cccd(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    let Some(table) = server.get_client_att_table(conn.raw()) else {
+        return;
+    };
+    let mut blob = heapless::Vec::new();
+    if blob.extend_from_slice(table.raw()).is_err() {
+        warn!("BLE: CCCD table does not fit in one record");
+        return;
+    }
+    let key = BondKey(conn.raw().peer_identity().addr.to_bytes());
+    let mut data_buffer = [0u8; 256];
+    let mut store = storage.lock().await;
+    match store.fetch_item::<StoredBond>(&mut data_buffer, &key).await {
+        Ok(Some(mut record)) => {
+            // BlueZ rewrites the CCCDs on every connect, so only touch the flash
+            // when the table actually changed.
+            if record.cccd.as_ref().map(|c| c.0.as_slice()) == Some(blob.as_slice()) {
+                return;
+            }
+            record.cccd = Some(StoredCccd(blob));
+            match store.store_item(&mut data_buffer, &key, &record).await {
+                Ok(()) => info!("BLE: saved the host's subscriptions to flash"),
+                Err(_) => warn!("BLE: could not save the host's subscriptions"),
+            }
+        }
+        // An unpaired (plaintext) link: nothing to attach this to.
+        _ => debug!("BLE: no stored bond for this peer, subscriptions not saved"),
     }
 }
 
