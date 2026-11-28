@@ -49,6 +49,8 @@ ble = [
     "dep:embedded-storage-async",
     "dep:serde",
     "dep:bt-hci",
+    # the saved CCCD (client attribute) table is a fixed-capacity byte vector
+    "dep:heapless",
 ]
 # defmt logging over a second USB interface (CDC-ACM serial), no probe needed:
 #   defmt-print -e target/thumbv7em-none-eabihf/release/choc36-fw \
@@ -86,6 +88,7 @@ static_cell = { version = "2", optional = true }
 sequential-storage = { version = "8", default-features = false, features = ["postcard"], optional = true }
 embedded-storage-async = { version = "0.4", optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+heapless = { version = "0.9", features = ["serde"], optional = true }
 # LeRand (controller hardware RNG) to seed the security manager; must match the
 # version trouble-host pulls in.
 bt-hci = { version = "0.10", default-features = false, optional = true }
