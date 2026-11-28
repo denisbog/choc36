@@ -87,8 +87,9 @@ pub const HOLD_ON_OTHER_KEY_PRESS: bool =
 /// [`HOLD_ON_OTHER_KEY_PRESS`]; [`CHORDAL_HOLD`] keeps its meaning and still
 /// restricts the *hold* decision to the other hand.
 ///
-/// Set at build time: `cargo build --release --features hold-trigger-on-release`,
-/// or `HOLD_TRIGGER_ON_RELEASE=1 ./build.sh`.
+/// Set at build time: it is a default feature of the firmware
+/// (`./build.sh`, or `cargo build --release`), and
+/// `HOLD_TRIGGER_ON_RELEASE=0 ./build.sh` turns it off again.
 pub const HOLD_TRIGGER_ON_RELEASE: bool = cfg!(feature = "hold-trigger-on-release");
 
 /// Resolve a pending key the moment another one goes down — the press-time

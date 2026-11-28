@@ -71,17 +71,21 @@ rustup target add thumbv7em-none-eabihf
 CHORDAL_HOLD=1 ./build.sh              # home-row mods chord at once, chords only
                                        # across the halves (QMK chordal hold)
 HOLD_ON_OTHER_KEY_PRESS=1 ./build.sh   # ... with any key, same hand included
-CHORDAL_HOLD=1 HOLD_TRIGGER_ON_RELEASE=1 ./build.sh
-                                       # decide on release: a quick roll types both
-                                       # characters, in order; chords stay cross-hand
+CHORDAL_HOLD=1 ./build.sh              # ... and decide on release (that is the
+                                       # default): a quick roll types both characters,
+                                       # in order, chords stay cross-hand
+HOLD_TRIGGER_ON_RELEASE=0 ./build.sh    # the old press-time behaviour
 ```
 
 Manual build:
 
 ```sh
 cd fw
-cargo build --release                  # left half
+cargo build --release                  # left half (defaults: usb-log +
+                                       # hold-trigger-on-release)
 cargo build --release --features right # right half
+cargo build --release --no-default-features --features usb-log
+                                       # ... with the old press-time tap/hold
 arm-none-eabi-objcopy -O binary \
     ../target/thumbv7em-none-eabihf/release/choc36-fw /tmp/fw.bin
 python3 ../tools/uf2.py /tmp/fw.bin /tmp/fw.uf2
@@ -166,7 +170,8 @@ rebuild after switching halves (`build.sh` leaves the `<half>` you built last in
 host is not reading, so logging can never stall scanning or USB HID.
 
 The interface is built by default (`usb-log` feature).  For a probe session use
-`cargo build --release --no-default-features --features right,ble,rtt-log` and
+`cargo build --release --no-default-features --features
+right,ble,rtt-log,hold-trigger-on-release` and
 `probe-rs run` instead — RTT and the USB serial are mutually exclusive (defmt has
 exactly one global logger).
 
@@ -576,18 +581,23 @@ split_map` prints the whole map.
 A hold becomes active as soon as another key is pressed, or after 200 ms
 (`TAPPING_TERM_MS`); a shorter press emits the tap key.  Home-row mods become
 active only after the tapping term, so fast typing does not produce stray
-chords.  Three build flags change that (a layer hold always resolves on the
-other press, it has to — the layer must be up before the next key is looked up —
-unless `HOLD_TRIGGER_ON_RELEASE` is on and the roll was a tap):
+chords.  Two optional build flags change that, and a third — **on by default** —
+moves the decision itself to the release order (a layer hold always resolves on
+the other press, it has to: the layer must be up before the next key is looked
+up, unless that one is on and the roll was a tap):
 
 | flag | behaviour |
 |---|---|
 | `CHORDAL_HOLD=1` | a home-row mod resolves as soon as a key on the **other half** goes down: `Ctrl` left + `M` right chords at once, while a same-hand roll (`The`, `she`, `is`) keeps its letter.  The one to prefer with `HOLD_TRIGGER_ON_RELEASE`. |
 | `HOLD_ON_OTHER_KEY_PRESS=1` | the blunter QMK option, any key resolves it: chords everywhere, at the price of the tap letter of a home-row key you roll over. |
-| `HOLD_TRIGGER_ON_RELEASE=1` | the press decides nothing: the key that interrupted a dual-role key is **held back**, and the decision moves to the release order (QMK's `PERMISSIVE_HOLD` plus the key-event delay its default mode already has; ZMK's `balanced` + `hold-trigger-on-release`).  A quick roll — thumb down, letter down, **thumb up**, letter up — then types *both*: `Spc` and the letter, in order, where the flags above lose the `Spc` and type the layer's `Left`.  A nested tap (letter released before the thumb) still chords.  Costs up to 200 ms of lag on a key pressed while a thumb is still undecided, so use it with `CHORDAL_HOLD=1`. |
+| `HOLD_TRIGGER_ON_RELEASE` (**on by default**) | the press decides nothing: the key that interrupted a dual-role key is **held back**, and the decision moves to the release order (QMK's `PERMISSIVE_HOLD` plus the key-event delay its default mode already has; ZMK's `balanced` + `hold-trigger-on-release`).  A quick roll — thumb down, letter down, **thumb up**, letter up — then types *both*: `Spc` and the letter, in order, where the flags above lose the `Spc` and type the layer's `Left`.  A nested tap (letter released before the thumb) still chords.  Costs up to 200 ms of lag on a key pressed while a thumb is still undecided, so use it with `CHORDAL_HOLD=1`.  `HOLD_TRIGGER_ON_RELEASE=0` builds the press-time behaviour instead. |
 
 All three are cargo features (`chordal-hold`, `hold-on-other-key-press`,
-`hold-trigger-on-release`) forwarded to `miryoku-core`; `HOLD_TRIGGER_ON_RELEASE`
+`hold-trigger-on-release`) forwarded to `miryoku-core`.  `hold-trigger-on-release`
+is in the firmware's `default` set, so a plain `./build.sh` (or `cargo build`)
+ships it; `HOLD_TRIGGER_ON_RELEASE=0 ./build.sh` — or
+`--no-default-features --features usb-log` on a manual build — drops it.
+With it, the release order
 takes over the decision timing, `CHORDAL_HOLD` still restricts *which* chords
 become holds, and a chord that needs no tap-hold at all — same-finger ones like
 `Ctrl+C` — goes through the `Nav` layer's plain mods instead.
