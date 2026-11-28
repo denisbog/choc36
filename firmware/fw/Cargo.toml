@@ -58,6 +58,11 @@ fast-sleep = []
 sleep-on-usb = []
 # defmt logging over RTT instead (probe-rs).  Mutually exclusive with `usb-log`.
 rtt-log = ["dep:defmt-rtt"]
+# Diagnostic: leave the split central out, so the half is a plain BLE HID
+# keyboard with no link to the other half.  This is the A/B for "the host cannot
+# connect" vs "the host cannot connect *while* the split link is up".
+#   FEATURES=no-split ./build.sh left ble
+no-split = []
 
 [dependencies]
 miryoku-core = { path = "../core" }
