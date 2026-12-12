@@ -118,40 +118,30 @@ pub async fn select_output(out: Output) {
 static SWITCH_HOST: AtomicU8 = AtomicU8::new(0);
 
 /// Bonded host addresses in first-bonded order: `PAIR_ADDR[0]` is pair 1,
-/// `PAIR_ADDR[1]` pair 2 (0 = empty).  Filled when a host bond is first seen.
-static PAIR_ADDR: Mutex<CriticalSectionRawMutex, [u64; HOST_SLOTS]> = Mutex::new([0; HOST_SLOTS]);
-/// Per host slot: the peer address assigned to it (0 = none).
-static HOST_ADDR: Mutex<CriticalSectionRawMutex, [u64; HOST_SLOTS]> = Mutex::new([0; HOST_SLOTS]);
+/// `PAIR_ADDR[1]` pair 2 (`None` = empty).
+static PAIR_ADDR: Mutex<CriticalSectionRawMutex, [Option<Address>; HOST_SLOTS]> =
+    Mutex::new([None; HOST_SLOTS]);
+/// Per host slot: the peer address assigned to it (`None` = none).
+static HOST_ADDR: Mutex<CriticalSectionRawMutex, [Option<Address>; HOST_SLOTS]> =
+    Mutex::new([None; HOST_SLOTS]);
 /// When the current host switch started waiting (ms, 0 = none).  While set, the
 /// accept loop keeps advertising (a host slot is free) until the requested
 /// pair's device connects; after `SWITCH_TIMEOUT_MS` the switch is given up,
 /// so the keyboard cannot wedge in the switch window.
 static SWITCH_SINCE: AtomicU32 = AtomicU32::new(0);
 /// How long a pending host switch keeps the advertising window open.
-const SWITCH_TIMEOUT_MS: u32 = 30_000;
-
-/// Pack address bytes (`Address::to_bytes`, kind byte first) into a comparable
-/// key.
-fn addr_key_bytes(b: [u8; 7]) -> u64 {
-    u64::from_le_bytes([b[1], b[2], b[3], b[4], b[5], b[6], 0, 0])
-}
-
-/// Pack an [`Address`] into a comparable key.
-fn addr_key(a: Address) -> u64 {
-    addr_key_bytes(a.to_bytes())
-}
+const SWITCH_TIMEOUT_MS: u32 = 60_000;
 
 /// Assign `addr` a pair slot (1-based) in `PAIR_ADDR`: keep an existing slot,
 /// else take the first free one.  Returns the pair number (0 if the table is
 /// full).
 async fn assign_pair(addr: Address) -> u8 {
-    let v = addr_key(addr);
     let mut pairs = PAIR_ADDR.lock().await;
-    if let Some(i) = pairs.iter().position(|&a| a == v) {
+    if let Some(i) = pairs.iter().position(|&a| a == Some(addr)) {
         return i as u8 + 1;
     }
-    if let Some(i) = pairs.iter().position(|&a| a == 0) {
-        pairs[i] = v;
+    if let Some(i) = pairs.iter().position(|&a| a.is_none()) {
+        pairs[i] = Some(addr);
         let n = i as u8 + 1;
         info!("BLE: pair {} is bonded ({:?})", n, addr);
         return n;
@@ -159,8 +149,10 @@ async fn assign_pair(addr: Address) -> u8 {
     warn!("BLE: more bonded hosts than pair slots");
     0
 }
-/// Slot a pending host switch wants the *next* connection to land in
-/// (`NO_HOST` = none): the accept loop steers `free_host_slot` there.
+/// Pair a pending host switch wants to become active (`NO_HOST` = none).
+/// Read by the accept loop (flip `ACTIVE_HOST` when this pair's device
+/// connects) and by the `PairingComplete` handler (adopt a newly paired
+/// device into this pair); cleared on flip, adoption, USB select, or timeout.
 static SWITCH_TARGET: AtomicU8 = AtomicU8::new(NO_HOST);
 
 /// Ask the BLE side to make paired host `pair` (1 or 2) the active one
@@ -823,11 +815,11 @@ pub async fn run(
     }
     // Pair table from the stored bond records, so pair1/pair2 keep naming the
     // same devices across reboots.
-    let mut table = [0u64; HOST_SLOTS];
-    for (key, record) in found.iter().flatten() {
+    let mut table = [None; HOST_SLOTS];
+    for (_key, record) in found.iter().flatten() {
         let p = record.pair as usize;
-        if p >= 1 && p <= HOST_SLOTS && table[p - 1] == 0 {
-            table[p - 1] = addr_key_bytes(key.0);
+        if p >= 1 && p <= HOST_SLOTS && table[p - 1].is_none() {
+            table[p - 1] = Some(record.bond.identity.addr);
         }
     }
     *PAIR_ADDR.lock().await = table;
@@ -956,14 +948,14 @@ pub async fn run(
             // dropped for being "the wrong pair": both bonded devices may be
             // linked at once, and the active one is chosen by address.
             let raw = conn.raw().clone();
-            let peer = addr_key(conn.raw().peer_identity().addr);
+            let peer = conn.raw().peer_identity().addr;
             match free_host_slot() {
                 Some(slot) => {
                     if conn.raw().set_bondable(true).is_err() {
                         warn!("BLE: could not set bondable");
                     }
                     set_host_live(slot, true);
-                    HOST_ADDR.lock().await[slot] = peer;
+                    HOST_ADDR.lock().await[slot] = Some(peer);
                     if let Ok(task) = host_conn_task(
                         spawner,
                         slot as u8,
@@ -988,7 +980,7 @@ pub async fn run(
                         && SWITCH_SINCE.load(Ordering::Acquire) != 0
                     {
                         let want = PAIR_ADDR.lock().await[target as usize];
-                        if want != 0 && peer == want {
+                        if want == Some(peer) {
                             SWITCH_SINCE.store(0, Ordering::Release);
                             SWITCH_TARGET.store(NO_HOST, Ordering::Release);
                             ACTIVE_HOST.store(slot as u8, Ordering::Release);
@@ -1011,9 +1003,9 @@ pub async fn run(
                 warn!("BLE: could not set bondable");
             }
             set_host_live(0, true);
-            HOST_ADDR.lock().await[0] = addr_key(conn.raw().peer_identity().addr);
+            HOST_ADDR.lock().await[0] = Some(conn.raw().peer_identity().addr);
             host_enter(&spawner, 0, &conn, stack).await;
-            serve(server, &conn, stack, storage, &HOST_REPORTS[0]).await;
+            serve(server, &conn, stack, storage, &HOST_REPORTS[0], 0).await;
             // Whichever side ended, the link may still be up (a failed
             // notification does not close it).  Tear it down explicitly, and
             // only free the slot afterwards: re-advertising while a connection
@@ -1035,18 +1027,12 @@ pub async fn run(
     }
 }
 
-/// The first free host slot, if any.  A pending host switch (`SWITCH_TARGET`)
-/// gets its requested slot first, so the device that reconnects after a
-/// switch lands on the requested pair.
+/// The first free host slot, if any.  `SWITCH_TARGET` is deliberately *not*
+/// cleared here: the accept loop's flip and the `PairingComplete` adoption both
+/// read it after the slot is handed out, so clearing it on allocation would
+/// make a pending switch never complete.  The slot a connection lands in
+/// does not matter -- the active host is chosen by the pair's *address*.
 fn free_host_slot() -> Option<usize> {
-    let target = SWITCH_TARGET.load(Ordering::Acquire);
-    if target != NO_HOST
-        && (target as usize) < HOST_SLOTS
-        && !HOST_LIVE[target as usize].load(Ordering::Acquire)
-    {
-        SWITCH_TARGET.store(NO_HOST, Ordering::Release);
-        return Some(target as usize);
-    }
     (0..HOST_SLOTS).find(|&s| !HOST_LIVE[s].load(Ordering::Acquire))
 }
 
@@ -1080,15 +1066,15 @@ async fn host_enter(
     // While a host switch is pending, only the requested pair's device may take
     // the active slot.
     let pending = SWITCH_SINCE.load(Ordering::Acquire) != 0;
-    let mut want = 0u64;
+    let mut want = None;
     if pending {
         let target = SWITCH_TARGET.load(Ordering::Acquire);
         if target != NO_HOST && (target as usize) < HOST_SLOTS {
             want = PAIR_ADDR.lock().await[target as usize];
         }
     }
-    let mine = addr_key(conn.raw().peer_identity().addr);
-    if ACTIVE_HOST.load(Ordering::Acquire) == NO_HOST && (!pending || want == 0 || mine == want) {
+    let mine = conn.raw().peer_identity().addr;
+    if ACTIVE_HOST.load(Ordering::Acquire) == NO_HOST && (!pending || want == Some(mine)) {
         ACTIVE_HOST.store(slot as u8, Ordering::Release);
         info!("BLE: host slot {} is the active one", slot);
     } else {
@@ -1107,6 +1093,9 @@ async fn host_exit(slot: usize) {
     if set_host_live(slot, false) {
         signal_led(LedEvent::LinkLost);
     }
+    // The slot's peer is gone; a reconnect (possibly via a new RPA) must not
+    // match the stale address.
+    HOST_ADDR.lock().await[slot] = None;
     if ACTIVE_HOST.load(Ordering::Acquire) == slot as u8 {
         // The active host went away: the other paired device takes over, if it
         // is connected -- no re-pairing, its bond is in the flash store.
@@ -1146,7 +1135,7 @@ async fn host_conn_task(
 ) {
     let slot = slot as usize;
     host_enter(&spawner, slot, &conn, stack).await;
-    serve(server, &conn, stack, storage, reports).await;
+    serve(server, &conn, stack, storage, reports, slot).await;
     // Tear the link down *before* freeing the slot: the accept loop starts
     // advertising again as soon as no slot is live, and re-advertising while a
     // connection is still alive leaves the half silent and unreachable until
@@ -1210,10 +1199,10 @@ async fn handle_switch_host(pair: u8) {
     // which slot currently holds that device, if any.
     let want = PAIR_ADDR.lock().await[slot];
     let mut pair_slot: Option<usize> = None;
-    if want != 0 {
+    if let Some(want) = want {
         let addrs = HOST_ADDR.lock().await;
         for s in 0..HOST_SLOTS {
-            if HOST_LIVE[s].load(Ordering::Acquire) && addrs[s] == want {
+            if HOST_LIVE[s].load(Ordering::Acquire) && addrs[s] == Some(want) {
                 pair_slot = Some(s);
                 break;
             }
@@ -1250,12 +1239,13 @@ async fn serve(
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
     reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+    slot: usize,
 ) {
     // Before anything else: put back the subscriptions this peer asked for in an
     // earlier session (see [`StoredBond`] -- Windows does not repeat the CCCD
     // writes on a reconnect, so without this a reboot silently stops the typing).
     restore_cccd(server, conn, storage).await;
-    let gatt = gatt_events(server, conn, stack, storage);
+    let gatt = gatt_events(server, conn, stack, storage, slot);
     let hid = notify_reports(server, conn, reports);
     let split = split_serve(server, conn);
     let sleep = wait_for_sleep();
@@ -1357,9 +1347,8 @@ async fn forget_bond(
         irk: None,
     };
     // Free the host's pair slot too.
-    let v = addr_key(addr);
-    if let Some(slot) = PAIR_ADDR.lock().await.iter_mut().find(|a| **a == v) {
-        *slot = 0;
+    if let Some(slot) = PAIR_ADDR.lock().await.iter_mut().find(|a| **a == Some(addr)) {
+        *slot = None;
     }
     if stack.remove_bond_information(identity).is_err() {
         warn!("BLE: could not drop the bond from the security manager");
@@ -1417,6 +1406,7 @@ async fn gatt_events(
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+    slot: usize,
 ) {
     // Set by `BondLost`, resolved by the pairing outcome or the disconnect: see
     // the comment there.
@@ -1453,8 +1443,61 @@ async fn gatt_events(
                 if let Some(bond) = bond {
                     let identity = bond.identity;
                     let key = BondKey::of(&identity);
-                    // Pair number for this host: existing slot, else first free.
-                    let pair = assign_pair(identity.addr).await;
+                    // Pair number for this host: existing slot, else -- when a
+                    // switch is pending -- the requested pair's slot, else the
+                    // first free one.
+                    let pending_target = SWITCH_TARGET.load(Ordering::Acquire);
+                    let pending = SWITCH_SINCE.load(Ordering::Acquire) != 0
+                        && pending_target != NO_HOST
+                        && (pending_target as usize) < HOST_SLOTS;
+                    let mut pair = if pending && PAIR_ADDR.lock().await[pending_target as usize].is_none() {
+                        PAIR_ADDR.lock().await[pending_target as usize] = Some(identity.addr);
+                        let n = pending_target + 1;
+                        info!("BLE: pair {} is bonded ({:?})", n, identity.addr);
+                        n
+                    } else {
+                        assign_pair(identity.addr).await
+                    };
+                    if pair == 0 {
+                        // Table full and a switch is pending: the user is
+                        // pairing a *new* device into that pair -- adopt it
+                        // there, dropping the pair's old bond, and make this
+                        // connection the active host.
+                        let target = SWITCH_TARGET.load(Ordering::Acquire);
+                        if SWITCH_SINCE.load(Ordering::Acquire) != 0
+                            && target != NO_HOST
+                            && (target as usize) < HOST_SLOTS
+                        {
+                            let t = target as usize;
+                            let old = PAIR_ADDR.lock().await[t];
+                            if let Some(old_addr) = old {
+                                if old_addr != identity.addr {
+                                    info!("BLE: pair {} re-paired to a new device, dropping the old bond", t + 1);
+                                    forget_bond(old_addr, stack, storage).await;
+                                }
+                            }
+                            PAIR_ADDR.lock().await[t] = Some(identity.addr);
+                            pair = t as u8 + 1;
+                            info!("BLE: pair {} is bonded ({:?})", pair, identity.addr);
+                        }
+                    }
+                    // A pending switch completes when the requested pair's
+                    // device pairs or reconnects: make this connection the
+                    // active host.  (The accept loop already flipped for a
+                    // reconnecting bonded device by address; this covers a
+                    // brand-new device pairing into the requested pair.)
+                    if pair != 0
+                        && SWITCH_SINCE.load(Ordering::Acquire) != 0
+                        && SWITCH_TARGET.load(Ordering::Acquire) == pair - 1
+                    {
+                        SWITCH_SINCE.store(0, Ordering::Release);
+                        SWITCH_TARGET.store(NO_HOST, Ordering::Release);
+                        ACTIVE_HOST.store(slot as u8, Ordering::Release);
+                        info!("BLE: active host -> slot {} (pair {})", slot, pair);
+                    }
+                    // The bond's identity is the peer's real address (a central
+                    // may have connected with an RPA): record it for the slot.
+                    HOST_ADDR.lock().await[slot] = Some(identity.addr);
                     let mut data_buffer = [0u8; 256];
                     let mut store = storage.lock().await;
                     // A (re)pairing starts a fresh table: the old subscriptions
@@ -1480,6 +1523,11 @@ async fn gatt_events(
             }
             GattConnectionEvent::Encrypted { .. } => {
                 info!("BLE: link encrypted");
+                // The identity address is only resolved once the link is
+                // encrypted; a central may have connected with an RPA, so
+                // record the resolved identity for the slot -- the host-switch
+                // lookup matches pair addresses against it.
+                HOST_ADDR.lock().await[slot] = Some(conn.raw().peer_identity().addr);
                 // A stored bond re-encrypted on reconnect: trusted link.  Its
                 // pair slot was assigned at pairing time and restored from flash
                 // at boot, so nothing to do here.

@@ -897,6 +897,29 @@ impl<'d> SecurityManager<'d> {
             self.handle_central(pdu, connections, storage)
         };
 
+        // PATCH #3: a central can send an extra SMP PDU (e.g. a retransmitted
+        // Pairing Confirm) after pairing completed.  The finished pairing state
+        // machine is still around, so upstream's `pairing_sm_for` still matches
+        // the peer, but the command handlers reject the PDU with
+        // `Error::InvalidState`, which propagates through the connection manager
+        // to the host runner and kills it, dropping every link (including the
+        // split link).  When no pairing is *in progress* for this peer -- no
+        // state machine at all, one for a different peer, or a finished one --
+        // the PDU is stray: ignore it.
+        if let Err(Error::InvalidState) = &result {
+            let inner = self.inner.borrow();
+            let expected = Inner::connection_peer_address(storage);
+            let stray = match inner.pairing_sm.as_ref() {
+                None => true,
+                Some(sm) if sm.peer_address() != expected => true,
+                Some(sm) => sm.result().is_some(),
+            };
+            if stray {
+                warn!("[security manager] ignoring SMP command: no pairing in progress for this peer");
+                return Ok(());
+            }
+        }
+
         {
             let mut inner = self.inner.borrow_mut();
             if inner.is_idle() {
