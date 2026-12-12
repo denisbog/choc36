@@ -569,6 +569,9 @@ async fn main(_spawner: Spawner) {
             let ble_up = ble::CONNECTED.load(Ordering::Relaxed);
             #[cfg(not(feature = "ble"))]
             let ble_up = false;
+            // Explicit output select (Media-layer usb/pair1/pair2 keys), if any.
+            #[cfg(feature = "ble")]
+            let out = ble::output_target();
 
             // ---- status LED (`led.rs`: colour = meaning, rhythm = urgency)
             //
@@ -609,6 +612,21 @@ async fn main(_spawner: Spawner) {
                     ble::LedEvent::Failed => Pattern::Pulses {
                         color: Color::Red,
                         seq: &[100, 100, 100, 600, 100, 100, 100],
+                    },
+                    // Output target selected with the Media-layer keys: white
+                    // LED blinks once for pair 1, twice for pair 2; one blue
+                    // blink for USB.
+                    ble::LedEvent::HostSwitch(1) => Pattern::Pulses {
+                        color: Color::White,
+                        seq: &[150],
+                    },
+                    ble::LedEvent::HostSwitch(2) => Pattern::Pulses {
+                        color: Color::White,
+                        seq: &[150, 150, 150],
+                    },
+                    ble::LedEvent::HostSwitch(_) => Pattern::Pulses {
+                        color: Color::Blue,
+                        seq: &[150],
                     },
                 };
                 led.play(pattern, now_ms);
@@ -724,12 +742,20 @@ async fn main(_spawner: Spawner) {
                 if muted {
                     continue;
                 }
-                // Never block the scan loop on either link.
+                // Never block the scan loop on either link.  An explicit output
+                // select wins over the automatic "BLE while linked, else USB":
+                // USB even while a BLE host is linked, or BLE (the selected
+                // pair) with USB only as fallback while no host is linked.
                 #[cfg(feature = "ble")]
-                if ble_up {
+                if out != ble::OUT_USB && ble_up {
                     BLE_REPORTS.try_send(report).ok();
                 }
-                if usb && !ble_up {
+                #[cfg(feature = "ble")]
+                if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
+                    REPORTS.try_send(report).ok();
+                }
+                #[cfg(not(feature = "ble"))]
+                if usb {
                     REPORTS.try_send(report).ok();
                 }
             }
@@ -756,6 +782,19 @@ async fn main(_spawner: Spawner) {
                 } else {
                     info!("boot requested with no USB host: resetting instead of DFU");
                     cortex_m::peripheral::SCB::sys_reset()
+                }
+            }
+            // The Media-layer output-select keys (usb / pair1 / pair2, left half
+            // only).  Unlike BOOT this is a *main-half* concern no matter which
+            // physical half the key was pressed on -- in split mode the peer's
+            // matrix runs through this same engine -- so the left half acts on
+            // any side and the right half ignores it (one host at a time).
+            #[cfg(feature = "ble")]
+            if let Some((_side, out)) = engine.take_output() {
+                if SIDE == Side::Left {
+                    ble::select_output(out).await;
+                } else {
+                    debug!("output select ignored on the right half");
                 }
             }
 
@@ -849,10 +888,15 @@ async fn main(_spawner: Spawner) {
                         continue;
                     }
                     #[cfg(feature = "ble")]
-                    if ble_up {
+                    if out != ble::OUT_USB && ble_up {
                         BLE_REPORTS.try_send(report).ok();
                     }
-                    if usb && !ble_up {
+                    #[cfg(feature = "ble")]
+                    if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
+                        REPORTS.try_send(report).ok();
+                    }
+                    #[cfg(not(feature = "ble"))]
+                    if usb {
                         REPORTS.try_send(report).ok();
                     }
                 }

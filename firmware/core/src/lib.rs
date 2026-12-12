@@ -22,7 +22,7 @@ pub mod keymap;
 pub mod report;
 pub mod tables;
 
-pub use action::Action;
+pub use action::{Action, Output};
 pub use engine::Engine;
 pub use keymap::{Layer, Side};
 pub use report::{KeyboardReport, MouseReport, Report};

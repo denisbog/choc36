@@ -27,7 +27,7 @@
 //! characters, in order; a nested tap still chords.  See
 //! [`HOLD_TRIGGER_ON_RELEASE`].
 
-use crate::action::{Action, MouseAction};
+use crate::action::{Action, MouseAction, Output};
 use crate::keymap::{self, Layer, Side, COLS, NKEYS};
 use crate::report::{ConsumerReport, KeyboardReport, MouseReport, Report};
 
@@ -173,6 +173,8 @@ pub struct Engine {
     last_consumer: ConsumerReport,
     /// Which half asked for the bootloader, once one has (`None` = nobody).
     boot: Option<Side>,
+    /// Which half asked for which output target, once one has (`None` = none).
+    output: Option<(Side, Output)>,
     /// Events waiting for a tap-or-hold decision, oldest first.
     deferred: [Deferred; DEFERRED],
     ndeferred: usize,
@@ -214,6 +216,7 @@ impl Engine {
             }; DEFERRED],
             ndeferred: 0,
             boot: None,
+            output: None,
         }
     }
 
@@ -262,6 +265,16 @@ impl Engine {
     /// was not sitting in DFU.
     pub fn take_boot(&mut self) -> Option<Side> {
         self.boot.take()
+    }
+
+    /// Which **half** asked for which **output target**, if any; clears the flag.
+    ///
+    /// Like [`Engine::take_boot`] this carries the half the key was pressed on:
+    /// in split mode the peer's matrix runs through this same engine, and the
+    /// *main* half is the one that reroutes reports, so the firmware can tell
+    /// "handle it here" apart from "the other half's key".
+    pub fn take_output(&mut self) -> Option<(Side, Output)> {
+        self.output.take()
     }
 
     /// Pop the next queued report.
@@ -567,6 +580,7 @@ impl Engine {
             }
             Action::Layer(l) => self.push_layer(l),
             Action::Bootloader => self.boot = Some(hand_of(idx)),
+            Action::SelectOutput(out) => self.output = Some((hand_of(idx), out)),
             Action::Mouse(_) => self.update_mouse(0),
             Action::Consumer(usage) => {
                 self.consumer = usage;
@@ -589,6 +603,7 @@ impl Engine {
             }
             Action::Layer(l) => self.pop_layer(l),
             Action::Bootloader => {}
+            Action::SelectOutput(_) => {}
             Action::Mouse(_) => self.update_mouse(0),
             Action::Consumer(usage) => {
                 if self.consumer == usage {

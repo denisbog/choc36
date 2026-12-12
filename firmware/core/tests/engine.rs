@@ -11,7 +11,7 @@
 
 use miryoku_core::engine::{MOUSE_REPEAT_MS, MOUSE_STEP, TAPPING_TERM_MS};
 use miryoku_core::keymap::{Layer, Side, COLS, THUMB_COLS};
-use miryoku_core::{Engine, KeyboardReport, Report};
+use miryoku_core::{Engine, KeyboardReport, Output, Report};
 
 // HID usages used by the tests.
 const A: u8 = 0x04;
@@ -405,6 +405,30 @@ fn bootloader_is_reached_from_the_button_layer() {
     press_on(&mut e, 220, Side::Left, 0, 4, true); // innermost top key
     assert_eq!(e.take_boot(), Some(Side::Left));
     assert_eq!(e.take_boot(), None, "the flag clears");
+}
+
+#[test]
+fn output_select_keys_are_reached_from_the_media_layer() {
+    // Media (outer thumb on the base layer, left half): the inner-index column
+    // holds the three output selects -- top row USB, home row paired host 1,
+    // bottom row paired host 2.  Like BOOT these are side events, not HID
+    // reports.
+    for (row, col, want) in [
+        (0usize, 4usize, Output::Usb),
+        (1, 4, Output::Pair(1)),
+        (2, 4, Output::Pair(2)),
+    ] {
+        let mut e = new();
+        press_on(&mut e, 0, Side::Left, 3, 2, true); // outer thumb: Media layer
+        e.tick(TAPPING_TERM_MS + 10);
+        press_on(&mut e, 220, Side::Left, row, col, true);
+        assert_eq!(e.take_output(), Some((Side::Left, want)));
+        assert_eq!(e.take_output(), None, "the flag clears");
+        assert!(
+            e.next_report().is_none(),
+            "an output select emits no HID report"
+        );
+    }
 }
 
 #[test]

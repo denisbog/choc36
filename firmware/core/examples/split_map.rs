@@ -71,6 +71,8 @@ fn name(a: Action) -> String {
         Action::Lt { layer, usage: u } => format!("{}/{layer:?}", usage(u)),
         Action::Mod(m) => format!("hold {}", mods(m)),
         Action::Bootloader => "BOOT".into(),
+        Action::SelectOutput(miryoku_core::Output::Usb) => "USB".into(),
+        Action::SelectOutput(miryoku_core::Output::Pair(n)) => format!("PAIR{n}"),
         Action::Mouse(x) => format!("{x:?}"),
         Action::Consumer(u) => format!("media 0x{u:02x}"),
         Action::Layer(l) => format!("-> {l:?}"),
