@@ -166,6 +166,33 @@ pub fn request_switch_host(pair: u8) {
     SWITCH_HOST.store(pair, Ordering::Release);
 }
 
+/// Finish a pending host switch when `identity` turns out to be the requested
+/// pair's bonded device.
+///
+/// The accept-time address check is not enough: a host may connect with an RPA
+/// whose identity only resolves once pairing finishes or the link is encrypted
+/// (and a newly paired device may be adopted into the requested pair in
+/// `PairingComplete`). Every place that learns the real identity calls this.
+async fn complete_switch_for(slot: usize, identity: Address) {
+    let target = SWITCH_TARGET.load(Ordering::Acquire);
+    if target == NO_HOST
+        || (target as usize) >= HOST_SLOTS
+        || SWITCH_SINCE.load(Ordering::Acquire) == 0
+    {
+        return;
+    }
+    let want = {
+        let pairs = PAIR_ADDR.lock().await;
+        pairs[target as usize]
+    };
+    if want == Some(identity) {
+        SWITCH_SINCE.store(0, Ordering::Release);
+        SWITCH_TARGET.store(NO_HOST, Ordering::Release);
+        ACTIVE_HOST.store(slot as u8, Ordering::Release);
+        info!("BLE: active host -> slot {} (pair {})", slot, target + 1);
+    }
+}
+
 // ------------------------------------------------------------- split link
 //
 // The halves are two independent BLE devices, but Miryoku needs them to be one
@@ -974,19 +1001,7 @@ pub async fn run(
                     }
                     // A pending host switch completes as soon as the requested
                     // pair's device connects: flip the active host to it.
-                    let target = SWITCH_TARGET.load(Ordering::Acquire);
-                    if target != NO_HOST
-                        && (target as usize) < HOST_SLOTS
-                        && SWITCH_SINCE.load(Ordering::Acquire) != 0
-                    {
-                        let want = PAIR_ADDR.lock().await[target as usize];
-                        if want == Some(peer) {
-                            SWITCH_SINCE.store(0, Ordering::Release);
-                            SWITCH_TARGET.store(NO_HOST, Ordering::Release);
-                            ACTIVE_HOST.store(slot as u8, Ordering::Release);
-                            info!("BLE: active host -> slot {} (pair {})", slot, target + 1);
-                        }
-                    }
+                    complete_switch_for(slot, peer).await;
                 }
                 None => {
                     // All slots taken (two centrals racing one advertising set):
@@ -1265,8 +1280,11 @@ async fn serve(
 #[embassy_executor::task]
 async fn runner_task(mut runner: Runner<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>) {
     loop {
-        if runner.run().await.is_err() {
-            warn!("BLE: host runner error");
+        if let Err(e) = runner.run().await {
+            warn!("BLE: host runner error: {}", defmt::Debug2Format(&e));
+            // ControlRunner::run resets the controller and host slots (PATCH #8)
+            // when it starts again; give the tasks a moment to unwind first.
+            Timer::after_millis(100).await;
         }
     }
 }
@@ -1483,21 +1501,12 @@ async fn gatt_events(
                     }
                     // A pending switch completes when the requested pair's
                     // device pairs or reconnects: make this connection the
-                    // active host.  (The accept loop already flipped for a
-                    // reconnecting bonded device by address; this covers a
-                    // brand-new device pairing into the requested pair.)
-                    if pair != 0
-                        && SWITCH_SINCE.load(Ordering::Acquire) != 0
-                        && SWITCH_TARGET.load(Ordering::Acquire) == pair - 1
-                    {
-                        SWITCH_SINCE.store(0, Ordering::Release);
-                        SWITCH_TARGET.store(NO_HOST, Ordering::Release);
-                        ACTIVE_HOST.store(slot as u8, Ordering::Release);
-                        info!("BLE: active host -> slot {} (pair {})", slot, pair);
-                    }
+                    // active host.  (Also covers a brand-new device adopted
+                    // into the requested pair above.)
                     // The bond's identity is the peer's real address (a central
                     // may have connected with an RPA): record it for the slot.
                     HOST_ADDR.lock().await[slot] = Some(identity.addr);
+                    complete_switch_for(slot, identity.addr).await;
                     let mut data_buffer = [0u8; 256];
                     let mut store = storage.lock().await;
                     // A (re)pairing starts a fresh table: the old subscriptions
@@ -1527,7 +1536,9 @@ async fn gatt_events(
                 // encrypted; a central may have connected with an RPA, so
                 // record the resolved identity for the slot -- the host-switch
                 // lookup matches pair addresses against it.
-                HOST_ADDR.lock().await[slot] = Some(conn.raw().peer_identity().addr);
+                let identity = conn.raw().peer_identity().addr;
+                HOST_ADDR.lock().await[slot] = Some(identity);
+                complete_switch_for(slot, identity).await;
                 // A stored bond re-encrypted on reconnect: trusted link.  Its
                 // pair slot was assigned at pairing time and restored from flash
                 // at boot, so nothing to do here.
@@ -1747,7 +1758,12 @@ async fn notify_reports(
                     .is_err()
                 {
                     warn!("BLE: keyboard report could not be sent");
-                    return;
+                    // Do not tear the connection down on a transient notify
+                    // failure (e.g. the link is not encrypted yet right after a
+                    // reconnect): the GATT task owns the disconnect.  A forced
+                    // disconnect here leaves the host runner in a bad state.
+                    Timer::after_millis(50).await;
+                    continue;
                 }
             }
             Report::Consumer(r) => {
@@ -1760,7 +1776,8 @@ async fn notify_reports(
                     .is_err()
                 {
                     warn!("BLE: consumer report could not be sent");
-                    return;
+                    Timer::after_millis(50).await;
+                    continue;
                 }
             }
             Report::Mouse(r) => {
@@ -1773,7 +1790,8 @@ async fn notify_reports(
                     .is_err()
                 {
                     warn!("BLE: mouse report could not be sent");
-                    return;
+                    Timer::after_millis(50).await;
+                    continue;
                 }
             }
         }
