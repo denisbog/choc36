@@ -25,7 +25,7 @@ use nrf_mpsl::Flash;
 use nrf_sdc::mpsl;
 use nrf_sdc::{self as sdc};
 use sequential_storage::cache::{Cache, Uncached};
-use sequential_storage::map::{MapConfig, MapStorage, PostcardValue};
+use sequential_storage::map::{MapConfig, MapStorage, SerializationError, Value};
 use serde::{Deserialize, Serialize};
 use static_cell::StaticCell;
 use embassy_time::{Instant, Timer};
@@ -439,10 +439,47 @@ struct StoredBond {
     /// so the pair keys stay stable across reboots.
     pair: u8,
 }
-impl PostcardValue<'_> for StoredBond {}
+/// The previous record layout, from before the `pair` field was added.  It has
+/// the same fields in the same order, so an existing record can be migrated in
+/// place (with `pair = 0`) instead of being dropped: dropping it made a firmware
+/// update forget the host's bond while Windows still kept its half, which looked
+/// like "pairing is broken again" until the device was removed by hand and
+/// re-paired.
+#[derive(Serialize, Deserialize)]
+struct StoredBondV1 {
+    version: u8,
+    bond: BondInformation,
+    cccd: Option<StoredCccd>,
+}
+
+impl<'a> Value<'a> for StoredBond {
+    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
+        Ok(postcard::to_slice(self, buffer)?.len())
+    }
+
+    fn deserialize_from(buffer: &'a [u8]) -> Result<(Self, usize), SerializationError> {
+        if let Ok(record) = postcard::from_bytes::<StoredBond>(buffer) {
+            return Ok((record, buffer.len()));
+        }
+        match postcard::from_bytes::<StoredBondV1>(buffer) {
+            Ok(old) if old.version == BOND_RECORD_VERSION_V1 => Ok((
+                StoredBond {
+                    version: BOND_RECORD_VERSION,
+                    bond: old.bond,
+                    cccd: old.cccd,
+                    pair: 0,
+                },
+                buffer.len(),
+            )),
+            _ => Err(SerializationError::InvalidFormat),
+        }
+    }
+}
 
 /// Marker in [`StoredBond::version`].
 const BOND_RECORD_VERSION: u8 = 0xb2;
+/// Previous marker (no `pair` field); migrated on read.
+const BOND_RECORD_VERSION_V1: u8 = 0xb1;
 
 impl StoredBond {
     const fn new(bond: BondInformation, pair: u8) -> Self {
@@ -811,6 +848,25 @@ pub async fn run(
         // whatever was readable before the bad record.
         warn!("BLE: part of the bond store is unreadable, rewriting it (one bond may need re-pairing)");
         signal_led(LedEvent::Failed);
+    }
+    // Records migrated from 0xb1 have no pair slot yet: give them the first
+    // free slot (preserving the existing host pair) and rewrite the store once
+    // so the new layout is on flash.
+    let mut used = [false; HOST_SLOTS];
+    for (_, record) in found.iter().flatten() {
+        let p = record.pair as usize;
+        if p >= 1 && p <= HOST_SLOTS {
+            used[p - 1] = true;
+        }
+    }
+    for (_, record) in found.iter_mut().flatten() {
+        if record.pair == 0 {
+            if let Some(i) = used.iter().position(|u| !*u) {
+                record.pair = i as u8 + 1;
+                used[i] = true;
+                stale = true;
+            }
+        }
     }
     let count = found.iter().flatten().count();
     if stale || unreadable {

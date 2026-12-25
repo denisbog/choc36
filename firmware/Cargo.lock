@@ -208,6 +208,7 @@ dependencies = [
  "miryoku-core",
  "nrf-mpsl",
  "nrf-sdc",
+ "postcard",
  "sequential-storage",
  "serde",
  "static_cell",
