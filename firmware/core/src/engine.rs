@@ -102,7 +102,7 @@ pub const MOUSE_STEP: i8 = 6;
 pub const MOUSE_WHEEL_STEP: i8 = 1;
 pub const MOUSE_REPEAT_MS: u32 = 12;
 
-const QUEUE: usize = 8;
+const QUEUE: usize = 16;
 const MAX_KEYS: usize = 6;
 const LAYER_STACK: usize = 8;
 /// Matrix events that may wait for a tap-or-hold decision

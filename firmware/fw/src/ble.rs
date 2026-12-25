@@ -43,11 +43,11 @@ pub static CONNECTED: AtomicBool = AtomicBool::new(false);
 // The main half serves up to [`HOST_SLOTS`] host connections at once and routes
 // HID reports to the *active* one, so it can be paired to two devices and
 // switch between them without re-pairing (both bonds are in the flash store).
-// The half advertises only while no host is linked -- the window in which a
-// central can pair or reconnect; a host switch with no other device connected
-// drops the active link, which opens that window again.
+// The half advertises only while a host slot is free and no host is linked (or
+// a host switch is pending) -- the window in which a central can pair or
+// reconnect.
 //
-// * `HOST_LIVE[slot]` / `HOST_COUNT` -- which host slots have a live connection.
+// * `HOST_LIVE[slot]` -- which host slots have a live connection.
 // * `ACTIVE_HOST` -- the slot reports are routed to (`NO_HOST` = none).  A newly
 //   connected host becomes active only when none is; when the active one goes
 //   away the other live one takes over.
@@ -75,7 +75,7 @@ static HOST_LIVE: [AtomicBool; HOST_SLOTS] = [const { AtomicBool::new(false) }; 
 /// The slot HID reports are routed to (`NO_HOST` = none).
 static ACTIVE_HOST: AtomicU8 = AtomicU8::new(NO_HOST);
 /// Per host slot: the report queue its connection task drains.
-static HOST_REPORTS: [Channel<CriticalSectionRawMutex, Report, 8>; HOST_SLOTS] =
+static HOST_REPORTS: [Channel<CriticalSectionRawMutex, Report, 32>; HOST_SLOTS] =
     [const { Channel::new() }; HOST_SLOTS];
 /// Output target code `output_target()` returns when nothing was selected:
 /// BLE while a host is linked, USB otherwise.
@@ -93,9 +93,9 @@ pub fn output_target() -> u8 {
 
 /// Explicit output select (Media-layer keys on the main half).  `usb` routes
 /// reports to the USB host even while a BLE host is linked; `pair n` routes
-/// them to BLE and switches the active host to that pair -- if its device is
-/// not connected, the current link is dropped and the half advertises again
-/// (the pairing window), so the bonded device reconnects without re-pairing.
+/// them to BLE and makes that pair's slot active.  If its device is not
+/// connected the current link stays up and the half advertises for the bonded
+/// device (or a new device into that pair slot) for [`SWITCH_TIMEOUT_MS`].
 pub async fn select_output(out: Output) {
     match out {
         Output::Usb => {
@@ -132,22 +132,38 @@ static SWITCH_SINCE: AtomicU32 = AtomicU32::new(0);
 /// How long a pending host switch keeps the advertising window open.
 const SWITCH_TIMEOUT_MS: u32 = 60_000;
 
-/// Assign `addr` a pair slot (1-based) in `PAIR_ADDR`: keep an existing slot,
-/// else take the first free one.  Returns the pair number (0 if the table is
-/// full).
-async fn assign_pair(addr: Address) -> u8 {
+/// Assign `addr` a pair slot (1-based) in `PAIR_ADDR` and return the pair
+/// number plus the old address that must be forgotten, if a pending switch
+/// re-paired a full slot with a new device.  Returns 0 if the table is full
+/// and no switch is pending.
+async fn assign_pair_for_bond(addr: Address, pending_target: Option<usize>) -> (u8, Option<Address>) {
     let mut pairs = PAIR_ADDR.lock().await;
+    if let Some(t) = pending_target {
+        if pairs[t].is_none() {
+            pairs[t] = Some(addr);
+            let n = t as u8 + 1;
+            info!("BLE: pair {} is bonded ({:?})", n, addr);
+            return (n, None);
+        }
+    }
     if let Some(i) = pairs.iter().position(|&a| a == Some(addr)) {
-        return i as u8 + 1;
+        return (i as u8 + 1, None);
     }
     if let Some(i) = pairs.iter().position(|&a| a.is_none()) {
         pairs[i] = Some(addr);
         let n = i as u8 + 1;
         info!("BLE: pair {} is bonded ({:?})", n, addr);
-        return n;
+        return (n, None);
+    }
+    if let Some(t) = pending_target {
+        let old = pairs[t];
+        pairs[t] = Some(addr);
+        let n = t as u8 + 1;
+        info!("BLE: pair {} is bonded ({:?})", n, addr);
+        return (n, old.filter(|a| *a != addr));
     }
     warn!("BLE: more bonded hosts than pair slots");
-    0
+    (0, None)
 }
 /// Pair a pending host switch wants to become active (`NO_HOST` = none).
 /// Read by the accept loop (flip `ACTIVE_HOST` when this pair's device
@@ -156,12 +172,9 @@ async fn assign_pair(addr: Address) -> u8 {
 static SWITCH_TARGET: AtomicU8 = AtomicU8::new(NO_HOST);
 
 /// Ask the BLE side to make paired host `pair` (1 or 2) the active one
-/// (Media-layer key on the main half).
-///
-/// If that device is already connected it simply becomes active; otherwise the
-/// current link is dropped -- with no host linked any more the accept loop
-/// advertises again -- so the bonded device connects (from its stored bond --
-/// no re-pairing) and becomes active.
+/// (Media-layer key on the main half).  Handled by `report_dispatcher_task`,
+/// which flips the active host if the device is connected or opens the switch
+/// window so it can connect from its stored bond.
 pub fn request_switch_host(pair: u8) {
     SWITCH_HOST.store(pair, Ordering::Release);
 }
@@ -265,6 +278,28 @@ async fn wait_for_sleep() {
     }
 }
 
+/// End the advertising window when a pending host switch has waited too long.
+///
+/// Only returns once a pending switch actually expires; otherwise it keeps
+/// polling (and never interrupts normal advertising).  The caller drops the
+/// advertiser and re-evaluates the accept-loop condition, which stops
+/// advertising if a host is still linked or resumes ordinary reconnect
+/// advertising if none is.
+async fn wait_for_switch_window() {
+    loop {
+        let since = SWITCH_SINCE.load(Ordering::Acquire);
+        if since != 0
+            && (Instant::now().as_millis() as u32).wrapping_sub(since) >= SWITCH_TIMEOUT_MS
+        {
+            SWITCH_SINCE.store(0, Ordering::Release);
+            SWITCH_TARGET.store(NO_HOST, Ordering::Release);
+            warn!("BLE: host switch timed out");
+            return;
+        }
+        Timer::after_millis(100).await;
+    }
+}
+
 // ------------------------------------------------------- status LED events
 //
 // The pins belong to the scan loop (`crate::led`), which is also where the
@@ -310,6 +345,15 @@ pub fn address_of(side: Side) -> Address {
     }
 }
 
+/// The fixed address of the other half (the split-link peer).
+fn split_peer_address() -> Address {
+    address_of(if MAIN_HALF { Side::Right } else { Side::Left })
+}
+
+fn is_split_peer(addr: Address) -> bool {
+    addr == split_peer_address()
+}
+
 /// Which half is the split central (it types, the other one only reports keys).
 const SPLIT_CENTRAL: Side = Side::Left;
 
@@ -317,9 +361,11 @@ const SPLIT_CENTRAL: Side = Side::Left;
 /// and connected with **two BLE hosts at once**, so the user can switch between
 /// two devices (laptop, phone, ...) without re-pairing: both bonds live in the
 /// flash store side by side, both centrals may be connected, and HID reports go
-/// to the *active* one (see `ACTIVE_HOST`).  The other half keeps the old
-/// one-connection-at-a-time behaviour -- its one free peripheral slot is what
-/// the split link needs.
+/// to the *active* one (see `ACTIVE_HOST`).  The other half keeps the
+/// one-connection-at-a-time behaviour: while its split link to the main half is
+/// up it only serves the matrix and mutes its own HID output, so it does not
+/// advertise for a host at the same time.  When the split link is down the
+/// right half still works as a standalone BLE host keyboard.
 const MAIN_HALF: bool = cfg!(not(feature = "right"));
 
 /// How many host (peripheral-role) connections this half serves at once.
@@ -333,7 +379,7 @@ const NO_HOST: u8 = u8::MAX;
 /// link (central role) at the same time, plus headroom for one transient
 /// connection while links are being re-established; the other half needs two
 /// (one host, one split).
-const CONNECTIONS_MAX: usize = if MAIN_HALF { 4 } else { 2 };
+const CONNECTIONS_MAX: usize = if MAIN_HALF { 4 } else { 3 };
 /// Dynamic L2CAP channel pool.  The fixed channels every connection uses (ATT
 /// 0x0004, LE signal 0x0005, SMP 0x0006) are embedded per connection in the
 /// connection slots and do not come out of this pool; it only serves dynamic
@@ -428,8 +474,9 @@ struct StoredCccd(heapless::Vec<u8, { trouble_host::config::CLIENT_ATT_TABLE_SIZ
 struct StoredBond {
     /// [`BOND_RECORD_VERSION`], checked after deserialising: postcard is not
     /// self-describing, so a record written before a field was added here
-    /// decodes into *something* instead of failing.  A record without the marker
-    /// is dropped and the store rewritten (`restore_bonds`), which costs one
+    /// decodes into *something* instead of failing.  The previous 0xb1 layout
+    /// is migrated in the `Value::deserialize_from` impl below; any other layout is
+    /// dropped and the store rewritten (`restore_bonds`), which costs one
     /// re-pairing and avoids silently keeping a half-broken bond.
     version: u8,
     bond: BondInformation,
@@ -736,7 +783,7 @@ pub async fn run(
     mpsl: &'static mpsl::MultiprotocolServiceLayer<'static>,
     nvmc: Peri<'static, peripherals::NVMC>,
     side: Side,
-    reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+    reports: &'static Channel<CriticalSectionRawMutex, Report, 32>,
 ) {
     let address = address_of(side);
     let name = match side {
@@ -794,10 +841,10 @@ pub async fn run(
     let mut data_buffer = [0u8; 256];
     // `fetch_all_items` yields *superseded* records too (sequential-storage is an
     // append-only log), and a stale LTK is poison: every later connection dies
-    // with a MIC failure while the host refuses to re-pair.  So keep only the
-    // newest value per key, and rewrite the store if anything was superseded or
-    // written by the old single-slot format.
-    const SLOTS: usize = 8;
+    // with a MIC failure while the host refuses to re-pair.  Keep only the
+    // newest value per key in RAM; old records are harmless and are left for
+    // the library's own page GC instead of doing a risky erase-all on boot.
+    const SLOTS: usize = 10;
     let mut found: [Option<(BondKey, StoredBond)>; SLOTS] = [const { None }; SLOTS];
     let mut stale = false;
     let mut unreadable = false;
@@ -813,13 +860,13 @@ pub async fn run(
                         continue;
                     }
                     if key == BondKey::LEGACY {
-                        // One bond from the single-slot format: keep the value,
-                        // the store gets rewritten below.
-                        stale = true;
+                        // One bond from the single-slot format: keep the value.
+                        // It is used in RAM and replaced by the next real write;
+                        // no erase/compaction is needed just for this.
                     } else if let Some(slot) = found.iter_mut().find(|s| matches!(s, Some((k, _)) if *k == key)) {
-                        // Same key twice: the older value is superseded.
+                        // Same key twice: the older value is superseded in RAM;
+                        // the log-style store can keep both until its own GC.
                         *slot = Some((key, record));
-                        stale = true;
                         continue;
                     }
                     if let Some(slot) = found.iter_mut().find(|s| s.is_none()) {
@@ -849,9 +896,16 @@ pub async fn run(
         warn!("BLE: part of the bond store is unreadable, rewriting it (one bond may need re-pairing)");
         signal_led(LedEvent::Failed);
     }
-    // Records migrated from 0xb1 have no pair slot yet: give them the first
-    // free slot (preserving the existing host pair) and rewrite the store once
-    // so the new layout is on flash.
+    // The split peer's bond is not a host pair: keep it out of the pair table
+    // even if an older image stored it with a pair number.  Records migrated
+    // from 0xb1 have no pair slot yet: give host records the first free slot
+    // (preserving existing pairs).  This is RAM-side only; no flash erase is
+    // needed and the next write of a record stores the new layout.
+    for (_, record) in found.iter_mut().flatten() {
+        if is_split_peer(record.bond.identity.addr) {
+            record.pair = 0;
+        }
+    }
     let mut used = [false; HOST_SLOTS];
     for (_, record) in found.iter().flatten() {
         let p = record.pair as usize;
@@ -860,19 +914,18 @@ pub async fn run(
         }
     }
     for (_, record) in found.iter_mut().flatten() {
-        if record.pair == 0 {
+        if record.pair == 0 && !is_split_peer(record.bond.identity.addr) {
             if let Some(i) = used.iter().position(|u| !*u) {
                 record.pair = i as u8 + 1;
                 used[i] = true;
-                stale = true;
             }
         }
     }
     let count = found.iter().flatten().count();
     if stale || unreadable {
-        // Start from a clean pair of pages: it removes the legacy/first-format
-        // records, the superseded ones, and any tombstone that could resurrect a
-        // deleted bond on the next boot.
+        // Only a record that cannot be parsed at all forces a rewrite; everything
+        // else is migrated/deduplicated in RAM and replaced by the next write, so
+        // a power loss during boot cannot erase the whole bond store.
         info!("BLE: compacting the bond store ({} bond(s))", count);
         if map_storage.erase_all().await.is_ok() {
             for (key, record) in found.iter().flatten() {
@@ -995,31 +1048,35 @@ pub async fn run(
         // calls `sdc_disable` (a live set makes it refuse), which is why the
         // deep-sleep request is a third arm here: without it a half that is only
         // advertising keeps its advertiser running all the way into System OFF.
-        use embassy_futures::select::Either3;
-        let conn = match embassy_futures::select::select3(
+        use embassy_futures::select::Either4;
+        let conn = match embassy_futures::select::select4(
             advertise(name, &mut peripheral, server),
             crate::power::wait_until_asleep(),
             wait_for_sleep(),
+            wait_for_switch_window(),
         )
         .await
         {
-            Either3::First(Ok(conn)) => conn,
-            Either3::First(Err(_e)) => {
+            Either4::First(Ok(conn)) => conn,
+            Either4::First(Err(_e)) => {
                 warn!("BLE: advertising failed");
                 Timer::after_millis(500).await;
                 continue;
             }
             // Dropping the advertiser stops advertising.
-            Either3::Second(()) => {
+            Either4::Second(()) => {
                 info!("BLE: light sleep, advertising paused");
                 continue;
             }
             // System OFF follows in milliseconds: drop the advertiser and park
             // (yield, do not spin -- the keyboard task still has to run).
-            Either3::Third(()) => {
+            Either4::Third(()) => {
                 info!("BLE: sleeping, advertising stopped");
                 park().await
             }
+            // A pending switch expired: restart the accept loop so it either
+            // waits (a host is still linked) or resumes ordinary advertising.
+            Either4::Fourth(()) => continue,
         };
         info!("BLE: connected");
 
@@ -1069,21 +1126,32 @@ pub async fn run(
             }
             // Loop: advertise again if a slot is free and a switch is pending.
         } else {
-            // One connection at a time, served inline, exactly as before.
+            // One connection at a time, served inline.  The split peer from the
+            // left half is not a host: it does not become ACTIVE_HOST and does
+            // not consume a pair slot.  A standalone host connection (when the
+            // split link is down and the left half is absent) still works.
             if conn.raw().set_bondable(true).is_err() {
                 warn!("BLE: could not set bondable");
             }
             set_host_live(0, true);
-            HOST_ADDR.lock().await[0] = Some(conn.raw().peer_identity().addr);
-            host_enter(&spawner, 0, &conn, stack).await;
-            serve(server, &conn, stack, storage, &HOST_REPORTS[0], 0).await;
-            // Whichever side ended, the link may still be up (a failed
-            // notification does not close it).  Tear it down explicitly, and
-            // only free the slot afterwards: re-advertising while a connection
-            // is still alive leaves the half silent and unreachable until it is
-            // power-cycled.
-            conn.raw().disconnect();
-            info!("BLE: disconnected");
+            let peer = conn.raw().peer_identity().addr;
+            if is_split_peer(peer) {
+                info!("BLE: split peer connected");
+                serve_split_peer(server, &conn, stack, storage).await;
+                conn.raw().disconnect();
+                info!("BLE: disconnected (split peer)");
+            } else {
+                HOST_ADDR.lock().await[0] = Some(peer);
+                host_enter(&spawner, 0, &conn, stack).await;
+                serve_host(server, &conn, stack, storage, &HOST_REPORTS[0], 0).await;
+                // Whichever side ended, the link may still be up (a failed
+                // notification does not close it).  Tear it down explicitly,
+                // and only free the slot afterwards: re-advertising while a
+                // connection is still alive leaves the half silent and
+                // unreachable until it is power-cycled.
+                conn.raw().disconnect();
+                info!("BLE: disconnected");
+            }
             // The main loop is parking the MCU: stop advertising and let the
             // keyboard task finish.  System OFF follows within milliseconds.
             if sleeping() {
@@ -1202,11 +1270,11 @@ async fn host_conn_task(
     conn: GattConnection<'static, 'static, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
-    reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+    reports: &'static Channel<CriticalSectionRawMutex, Report, 32>,
 ) {
     let slot = slot as usize;
     host_enter(&spawner, slot, &conn, stack).await;
-    serve(server, &conn, stack, storage, reports, slot).await;
+    serve_host(server, &conn, stack, storage, reports, slot).await;
     // Tear the link down *before* freeing the slot: the accept loop starts
     // advertising again as soon as no slot is live, and re-advertising while a
     // connection is still alive leaves the half silent and unreachable until
@@ -1230,7 +1298,7 @@ async fn host_conn_task(
 /// the main loop only sends here while a host is connected anyway).  Also polls
 /// the host-switch request.
 #[embassy_executor::task]
-async fn report_dispatcher_task(reports: &'static Channel<CriticalSectionRawMutex, Report, 8>) {
+async fn report_dispatcher_task(reports: &'static Channel<CriticalSectionRawMutex, Report, 32>) {
     use embassy_futures::select::{select, Either};
     loop {
         let report = match select(reports.receive(), Timer::after_millis(50)).await {
@@ -1245,7 +1313,33 @@ async fn report_dispatcher_task(reports: &'static Channel<CriticalSectionRawMute
         if let pair @ 1..=u8::MAX = SWITCH_HOST.swap(0, Ordering::AcqRel) {
             handle_switch_host(pair).await;
         }
-        let slot = ACTIVE_HOST.load(Ordering::Acquire);
+        // Route to the selected output target.  `OUTPUT` is 0 (auto), 1 (USB)
+        // or `pair + 1` (pair 1 -> 2, pair 2 -> 3).  For an explicit pair, only
+        // send to the slot holding that pair's bonded address: never leak
+        // keystrokes to the previously active host while a switch is pending.
+        let out = OUTPUT.load(Ordering::Acquire);
+        let slot = if out <= OUT_USB {
+            ACTIVE_HOST.load(Ordering::Acquire)
+        } else {
+            let pair = out as usize - 2;
+            if pair >= HOST_SLOTS {
+                NO_HOST
+            } else {
+                let want = PAIR_ADDR.lock().await[pair];
+                match want {
+                    Some(want) => {
+                        let addrs = HOST_ADDR.lock().await;
+                        (0..HOST_SLOTS)
+                            .find(|&s| {
+                                HOST_LIVE[s].load(Ordering::Acquire) && addrs[s] == Some(want)
+                            })
+                            .map(|s| s as u8)
+                            .unwrap_or(NO_HOST)
+                    }
+                    None => NO_HOST,
+                }
+            }
+        };
         if slot != NO_HOST && (slot as usize) < HOST_SLOTS {
             HOST_REPORTS[slot as usize].try_send(report).ok();
         }
@@ -1256,7 +1350,8 @@ async fn report_dispatcher_task(reports: &'static Channel<CriticalSectionRawMute
 /// slot of pair `pair` (pair 1 -> slot 0, pair 2 -> slot 1) the active host.
 ///
 /// A `Connection` handle is not `Sync` and so cannot live in a static; the
-/// active host's *own* task watches `DROP_ACTIVE` and drops its link itself.
+/// active host is never dropped for a switch; the accept loop advertises while
+/// a slot is free and the reports are held until the pair is connected.
 async fn handle_switch_host(pair: u8) {
     // Acknowledge which pair was selected: white LED, one blink for pair 1,
     // two for pair 2.
@@ -1295,28 +1390,54 @@ async fn handle_switch_host(pair: u8) {
     // link is ever dropped for a switch), the accept loop keeps advertising
     // while a slot is free, and flips the active host to this pair as soon as
     // its device connects -- from its stored bond, no re-pairing.  With no
-    // bond for the pair yet (`want == 0`) the window is open for a brand-new
-    // device to pair.  `SWITCH_SINCE` also bounds the window (30 s).
+    // bond for the pair yet (`want == None`) the window is open for a brand-new
+    // device to pair.  `SWITCH_SINCE` also bounds the window
+    // ([`SWITCH_TIMEOUT_MS`]).
     SWITCH_TARGET.store(slot as u8, Ordering::Release);
     SWITCH_SINCE.store(Instant::now().as_millis() as u32, Ordering::Release);
     info!("BLE: pair {} requested; advertising for its device (active host stays linked)", pair);
 }
 
-/// Everything one connection needs: GATT requests, HID notifications and (for the
-/// other half) streaming our matrix.  Returns when the connection ends.
-async fn serve(
+/// Which role an accepted peripheral connection has on this half.
+#[derive(Clone, Copy)]
+enum ConnRole {
+    /// A HID host occupying `HOST_SLOTS` slot `n`.
+    Host(usize),
+    /// The other half's split link (right half only).
+    SplitPeer,
+}
+
+/// Persist a bond record (and replace any older record for the same peer).
+async fn persist_bond(
+    bond: BondInformation,
+    pair: u8,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    let key = BondKey::of(&bond.identity);
+    let mut data_buffer = [0u8; 256];
+    let mut store = storage.lock().await;
+    let record = StoredBond::new(bond, pair);
+    match store.store_item(&mut data_buffer, &key, &record).await {
+        Ok(()) => info!("BLE: bond stored in flash"),
+        Err(_) => warn!("BLE: could not store the bond"),
+    }
+}
+
+/// Everything a host connection needs: GATT requests, HID notifications and (for
+/// the other half) streaming our matrix.  Returns when the connection ends.
+async fn serve_host(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
-    reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+    reports: &'static Channel<CriticalSectionRawMutex, Report, 32>,
     slot: usize,
 ) {
     // Before anything else: put back the subscriptions this peer asked for in an
     // earlier session (see [`StoredBond`] -- Windows does not repeat the CCCD
     // writes on a reconnect, so without this a reboot silently stops the typing).
     restore_cccd(server, conn, storage).await;
-    let gatt = gatt_events(server, conn, stack, storage, slot);
+    let gatt = gatt_events(server, conn, stack, storage, ConnRole::Host(slot));
     let hid = notify_reports(server, conn, reports);
     let split = split_serve(server, conn);
     let sleep = wait_for_sleep();
@@ -1330,6 +1451,29 @@ async fn serve(
         Either5::Fourth(()) => info!("BLE: closing the link for sleep"),
         // Only if a notification fails, which means the link is going away.
         Either5::Fifth(()) => info!("BLE: battery task finished"),
+    }
+}
+
+/// Serve the split peer on the right half: GATT bookkeeping (bond/CCCD), the
+/// split characteristic itself, battery and sleep.  No HID reports and no host
+/// slot are involved.
+async fn serve_split_peer(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    restore_cccd(server, conn, storage).await;
+    let gatt = gatt_events(server, conn, stack, storage, ConnRole::SplitPeer);
+    let split = split_serve(server, conn);
+    let sleep = wait_for_sleep();
+    let battery = battery_reports(server, conn);
+    use embassy_futures::select::Either4;
+    match embassy_futures::select::select4(gatt, split, sleep, battery).await {
+        Either4::First(()) => info!("BLE: split gatt task finished"),
+        Either4::Second(()) => info!("BLE: split serve finished"),
+        Either4::Third(()) => info!("BLE: closing the split link for sleep"),
+        Either4::Fourth(()) => info!("BLE: battery task finished"),
     }
 }
 
@@ -1480,7 +1624,7 @@ async fn gatt_events(
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
-    slot: usize,
+    role: ConnRole,
 ) {
     // Set by `BondLost`, resolved by the pairing outcome or the disconnect: see
     // the comment there.
@@ -1516,62 +1660,43 @@ async fn gatt_events(
                 signal_led(LedEvent::Paired);
                 if let Some(bond) = bond {
                     let identity = bond.identity;
-                    let key = BondKey::of(&identity);
-                    // Pair number for this host: existing slot, else -- when a
-                    // switch is pending -- the requested pair's slot, else the
-                    // first free one.
-                    let pending_target = SWITCH_TARGET.load(Ordering::Acquire);
-                    let pending = SWITCH_SINCE.load(Ordering::Acquire) != 0
-                        && pending_target != NO_HOST
-                        && (pending_target as usize) < HOST_SLOTS;
-                    let mut pair = if pending && PAIR_ADDR.lock().await[pending_target as usize].is_none() {
-                        PAIR_ADDR.lock().await[pending_target as usize] = Some(identity.addr);
-                        let n = pending_target + 1;
-                        info!("BLE: pair {} is bonded ({:?})", n, identity.addr);
-                        n
+                    let is_split = matches!(role, ConnRole::SplitPeer) || is_split_peer(identity.addr);
+                    let pair = if is_split {
+                        // The split peer is not a host pair: never consume a
+                        // pair slot for it.
+                        0
                     } else {
-                        assign_pair(identity.addr).await
-                    };
-                    if pair == 0 {
-                        // Table full and a switch is pending: the user is
-                        // pairing a *new* device into that pair -- adopt it
-                        // there, dropping the pair's old bond, and make this
-                        // connection the active host.
-                        let target = SWITCH_TARGET.load(Ordering::Acquire);
-                        if SWITCH_SINCE.load(Ordering::Acquire) != 0
-                            && target != NO_HOST
-                            && (target as usize) < HOST_SLOTS
-                        {
-                            let t = target as usize;
-                            let old = PAIR_ADDR.lock().await[t];
-                            if let Some(old_addr) = old {
-                                if old_addr != identity.addr {
-                                    info!("BLE: pair {} re-paired to a new device, dropping the old bond", t + 1);
-                                    forget_bond(old_addr, stack, storage).await;
-                                }
-                            }
-                            PAIR_ADDR.lock().await[t] = Some(identity.addr);
-                            pair = t as u8 + 1;
-                            info!("BLE: pair {} is bonded ({:?})", pair, identity.addr);
+                        // Pair number for this host: existing slot, else -- when
+                        // a switch is pending -- the requested pair's slot, else
+                        // the first free one.  A full table during a switch
+                        // adopts the new device into that slot and drops the old
+                        // bond.
+                        let pending_target = SWITCH_TARGET.load(Ordering::Acquire);
+                        let pending = (SWITCH_SINCE.load(Ordering::Acquire) != 0
+                            && pending_target != NO_HOST
+                            && (pending_target as usize) < HOST_SLOTS)
+                            .then_some(pending_target as usize);
+                        let (pair, replaced) = assign_pair_for_bond(identity.addr, pending).await;
+                        if let Some(old_addr) = replaced {
+                            info!(
+                                "BLE: pair {} re-paired to a new device, dropping the old bond",
+                                pair
+                            );
+                            forget_bond(old_addr, stack, storage).await;
                         }
+                        pair
+                    };
+                    if let ConnRole::Host(slot) = role {
+                        // A pending switch completes when the requested pair's
+                        // device pairs or reconnects: make this connection the
+                        // active host.  (Also covers a brand-new device adopted
+                        // into the requested pair above.)  The bond's identity is
+                        // the peer's real address (a central may have connected
+                        // with an RPA): record it for the slot.
+                        HOST_ADDR.lock().await[slot] = Some(identity.addr);
+                        complete_switch_for(slot, identity.addr).await;
                     }
-                    // A pending switch completes when the requested pair's
-                    // device pairs or reconnects: make this connection the
-                    // active host.  (Also covers a brand-new device adopted
-                    // into the requested pair above.)
-                    // The bond's identity is the peer's real address (a central
-                    // may have connected with an RPA): record it for the slot.
-                    HOST_ADDR.lock().await[slot] = Some(identity.addr);
-                    complete_switch_for(slot, identity.addr).await;
-                    let mut data_buffer = [0u8; 256];
-                    let mut store = storage.lock().await;
-                    // A (re)pairing starts a fresh table: the old subscriptions
-                    // belong to a bond that no longer exists.
-                    let record = StoredBond::new(bond, pair);
-                    match store.store_item(&mut data_buffer, &key, &record).await {
-                        Ok(()) => info!("BLE: bond stored in flash"),
-                        Err(_) => warn!("BLE: could not store the bond"),
-                    }
+                    persist_bond(bond, pair, storage).await;
                     // The pairing replaced the entry a `BondLost` was worrying
                     // about -- nothing stale left.
                     if stale_bond == Some(identity) {
@@ -1592,9 +1717,11 @@ async fn gatt_events(
                 // encrypted; a central may have connected with an RPA, so
                 // record the resolved identity for the slot -- the host-switch
                 // lookup matches pair addresses against it.
-                let identity = conn.raw().peer_identity().addr;
-                HOST_ADDR.lock().await[slot] = Some(identity);
-                complete_switch_for(slot, identity).await;
+                if let ConnRole::Host(slot) = role {
+                    let identity = conn.raw().peer_identity().addr;
+                    HOST_ADDR.lock().await[slot] = Some(identity);
+                    complete_switch_for(slot, identity).await;
+                }
                 // A stored bond re-encrypted on reconnect: trusted link.  Its
                 // pair slot was assigned at pairing time and restored from flash
                 // at boot, so nothing to do here.
@@ -1721,16 +1848,36 @@ async fn save_cccd(
         warn!("BLE: CCCD table does not fit in one record");
         return;
     }
-    let key = BondKey(conn.raw().peer_identity().addr.to_bytes());
+    let addr = conn.raw().peer_identity().addr;
+    let key = BondKey(addr.to_bytes());
+    // A migrated 0xb1 record may still have pair 0 on flash; resolve the pair
+    // from the live table so saving a CCCD does not lose the assignment.
+    let pair_from_table = {
+        let pairs = PAIR_ADDR.lock().await;
+        pairs
+            .iter()
+            .position(|a| *a == Some(addr))
+            .map(|i| i as u8 + 1)
+            .unwrap_or(0)
+    };
     let mut data_buffer = [0u8; 256];
     let mut store = storage.lock().await;
     match store.fetch_item::<StoredBond>(&mut data_buffer, &key).await {
         Ok(Some(mut record)) => {
+            let pair = if is_split_peer(addr) {
+                0
+            } else if record.pair == 0 && pair_from_table != 0 {
+                pair_from_table
+            } else {
+                record.pair
+            };
+            let cccd_changed = record.cccd.as_ref().map(|c| c.0.as_slice()) != Some(blob.as_slice());
             // BlueZ rewrites the CCCDs on every connect, so only touch the flash
-            // when the table actually changed.
-            if record.cccd.as_ref().map(|c| c.0.as_slice()) == Some(blob.as_slice()) {
+            // when something actually changed.
+            if !cccd_changed && record.pair == pair {
                 return;
             }
+            record.pair = pair;
             record.cccd = Some(StoredCccd(blob));
             match store.store_item(&mut data_buffer, &key, &record).await {
                 Ok(()) => info!("BLE: saved the host's subscriptions to flash"),
@@ -1746,7 +1893,7 @@ async fn save_cccd(
 async fn notify_reports(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
-    reports: &'static Channel<CriticalSectionRawMutex, Report, 8>,
+    reports: &'static Channel<CriticalSectionRawMutex, Report, 32>,
 ) {
     // Announce the device with an empty report shortly after the connection, so
     // the host sees HID traffic even before a key is pressed.
@@ -1969,7 +2116,7 @@ async fn split_central_task(
                 if encrypt_split_link(&conn).await {
                     unencrypted = 0;
                     info!("BLE: split peer link up");
-                    split_client(stack, &conn).await;
+                    split_client(stack, &conn, storage).await;
                     info!("BLE: split link down");
                 } else {
                     unencrypted = unencrypted.saturating_add(1);
@@ -2034,11 +2181,65 @@ async fn encrypt_split_link(conn: &Connection<'_, DefaultPacketPool>) -> bool {
     false
 }
 
+/// Consume the central connection's events: persist the split bond (pair 0 --
+/// it is not a host pair) and clean it up if pairing fails or the peer drops it.
+/// Without this consumer the event channel fills up and the bond is never saved
+/// on the main half, so every reboot loses it while the right half still has it.
+async fn split_events(
+    conn: &Connection<'_, DefaultPacketPool>,
+    stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
+) {
+    let peer = conn.peer_identity().addr;
+    let mut stale_bond: Option<Identity> = None;
+    loop {
+        match conn.next().await {
+            ConnectionEvent::Disconnected { reason } => {
+                let status = reason.into_inner();
+                if let Some(identity) = stale_bond.take() {
+                    forget_bond(identity.addr, stack, storage).await;
+                }
+                if status == 0x3d {
+                    warn!("BLE: split MIC failure, dropping the peer bond");
+                    forget_bond(peer, stack, storage).await;
+                }
+                return;
+            }
+            ConnectionEvent::PairingComplete { security_level, bond } => {
+                info!(
+                    "BLE: split pairing complete, security {}, bond {}",
+                    security_level.encrypted(),
+                    bond.is_some()
+                );
+                if let Some(bond) = bond {
+                    let identity = bond.identity;
+                    persist_bond(bond, 0, storage).await;
+                    if stale_bond == Some(identity) {
+                        stale_bond = None;
+                    }
+                }
+            }
+            ConnectionEvent::PairingFailed(err) => {
+                warn!("BLE: split pairing failed: {}", defmt::Debug2Format(&err));
+                if let Some(identity) = stale_bond.take() {
+                    forget_bond(identity.addr, stack, storage).await;
+                }
+            }
+            ConnectionEvent::BondLost => {
+                stale_bond = Some(conn.peer_identity());
+                warn!("BLE: split peer dropped its bond, re-pairing");
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Subscribe to the peer's split characteristic and pump its key state into
 /// `PEER_KEYS` until the link goes away.
 async fn split_client(
     stack: &'static Stack<'static, sdc::SoftdeviceController<'static>, DefaultPacketPool>,
     conn: &Connection<'_, DefaultPacketPool>,
+    storage: &'static Mutex<CriticalSectionRawMutex, BondStorage<'static>>,
 ) {
     // The caller has already encrypted the link (`encrypt_split_link`): the
     // split characteristic is `permissions(encrypted)`, so a read or subscribe
@@ -2097,12 +2298,14 @@ async fn split_client(
         }
     };
 
-    use embassy_futures::select::Either3;
-    match embassy_futures::select::select3(client.task(), pump, wait_for_sleep()).await {
-        Either3::First(_) => info!("BLE: split client task ended"),
-        Either3::Second(()) => {}
+    use embassy_futures::select::Either4;
+    let events = split_events(conn, stack, storage);
+    match embassy_futures::select::select4(client.task(), pump, events, wait_for_sleep()).await {
+        Either4::First(_) => info!("BLE: split client task ended"),
+        Either4::Second(()) => {}
+        Either4::Third(()) => info!("BLE: split connection ended"),
         // Sleeping: the caller disconnects the peer link.
-        Either3::Third(()) => info!("BLE: closing the split link for sleep"),
+        Either4::Fourth(()) => info!("BLE: closing the split link for sleep"),
     }
     SPLIT_UP.store(false, Ordering::Release);
     PEER_KEYS.store(0, Ordering::Release);

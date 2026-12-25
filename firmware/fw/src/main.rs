@@ -115,11 +115,34 @@ const DEBOUNCE_SCANS: u8 = 5;
 
 /// Reports handed from the keyboard task to the USB task; the oldest is dropped
 /// if the host is not draining them (no cable in, host not configured, ...).
-static REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
+static REPORTS: Channel<CriticalSectionRawMutex, Report, 32> = Channel::new();
 
 /// Same for the Bluetooth task.
 #[cfg(feature = "ble")]
-static BLE_REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
+static BLE_REPORTS: Channel<CriticalSectionRawMutex, Report, 32> = Channel::new();
+
+/// Route one report to the selected output without blocking the scan loop.
+/// An explicit output select wins over the automatic "BLE while linked, else
+/// USB": USB even while a BLE host is linked, or BLE with USB only as fallback
+/// while no host is linked.
+fn route_report(report: Report, out: u8, usb: bool, ble_up: bool) {
+    #[cfg(feature = "ble")]
+    {
+        if out != ble::OUT_USB && ble_up {
+            BLE_REPORTS.try_send(report).ok();
+        }
+        if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
+            REPORTS.try_send(report).ok();
+        }
+    }
+    #[cfg(not(feature = "ble"))]
+    {
+        let _ = (out, ble_up);
+        if usb {
+            REPORTS.try_send(report).ok();
+        }
+    }
+}
 
 // Log line counter (avoids depending on the time driver from the logger).
 static LOGS: AtomicU32 = AtomicU32::new(0);
@@ -572,6 +595,8 @@ async fn main(_spawner: Spawner) {
             // Explicit output select (Media-layer usb/pair1/pair2 keys), if any.
             #[cfg(feature = "ble")]
             let out = ble::output_target();
+            #[cfg(not(feature = "ble"))]
+            let out = 0u8;
 
             // ---- status LED (`led.rs`: colour = meaning, rhythm = urgency)
             //
@@ -668,10 +693,6 @@ async fn main(_spawner: Spawner) {
                         led.update(charge_pattern(charging), now_ms);
                     }
                     // Nothing about the light is visible in a serial capture, so
-                    // say what the gauge decided -- once per change, not once per
-                    // scan: the cell reading moves every 2 s while charging, the
-                    // band it falls in does not.
-                    // Nothing about the light is visible in a serial capture, so
                     // say what the gauge decided: on every change, and then
                     // periodically -- a verdict only visible at boot is lost, the
                     // CDC port has no reader yet at that point.
@@ -742,22 +763,7 @@ async fn main(_spawner: Spawner) {
                 if muted {
                     continue;
                 }
-                // Never block the scan loop on either link.  An explicit output
-                // select wins over the automatic "BLE while linked, else USB":
-                // USB even while a BLE host is linked, or BLE (the selected
-                // pair) with USB only as fallback while no host is linked.
-                #[cfg(feature = "ble")]
-                if out != ble::OUT_USB && ble_up {
-                    BLE_REPORTS.try_send(report).ok();
-                }
-                #[cfg(feature = "ble")]
-                if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
-                    REPORTS.try_send(report).ok();
-                }
-                #[cfg(not(feature = "ble"))]
-                if usb {
-                    REPORTS.try_send(report).ok();
-                }
+                route_report(report, out, usb, ble_up);
             }
             // A boot request (the BOOT key combo, or `DFU` on the serial port)
             // enters the UF2 bootloader -- but only with a cable in.  On battery
@@ -887,18 +893,7 @@ async fn main(_spawner: Spawner) {
                     if muted {
                         continue;
                     }
-                    #[cfg(feature = "ble")]
-                    if out != ble::OUT_USB && ble_up {
-                        BLE_REPORTS.try_send(report).ok();
-                    }
-                    #[cfg(feature = "ble")]
-                    if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
-                        REPORTS.try_send(report).ok();
-                    }
-                    #[cfg(not(feature = "ble"))]
-                    if usb {
-                        REPORTS.try_send(report).ok();
-                    }
+                    route_report(report, out, usb, ble_up);
                 }
                 // Let the writer put those releases on the wire, then close the
                 // Bluetooth links cleanly (a supervised link that just stops
