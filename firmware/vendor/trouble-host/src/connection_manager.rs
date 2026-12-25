@@ -474,40 +474,36 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
     }
 
     pub(crate) fn disconnected(&self, h: ConnHandle, reason: Status) -> Result<(), Error> {
-        for (idx, storage) in self.connections.borrow_mut().iter_mut().enumerate() {
+        for storage in self.connections.borrow_mut().iter_mut() {
             if h == storage.handle && storage.state != ConnectionState::Disconnected {
-                storage.state = ConnectionState::Disconnected;
-                storage.reassembly.clear();
-                storage.acl_send_locked = false;
-                storage.link_credit_waker.wake();
-                storage.acl_send_lock_waker.wake();
-                let _ = storage.events.try_send(ConnectionEvent::Disconnected { reason });
-                #[cfg(feature = "gatt")]
-                {
-                    storage.gatt.clear();
-                    storage.gatt_client.clear();
-                    storage.gatt_client_waker.wake();
-                    storage.indication_in_flight = false;
-                    storage.indication_cfm_received = false;
-                    storage.indication_slot_waker.wake();
-                    storage.indication_cfm_waker.wake();
-                }
-                #[cfg(feature = "connection-metrics")]
-                storage.metrics.reset();
+                storage.disconnect(reason);
                 #[cfg(feature = "security")]
-                {
-                    storage.security_level = SecurityLevel::NoEncryption;
-                    storage.bondable = false;
-                    self.security_manager.disconnect(storage);
-                }
-                #[cfg(feature = "att-queued-writes")]
-                storage.prepare_write.clear();
-                storage.l2cap_listening = false;
+                self.security_manager.disconnect(storage);
                 return Ok(());
             }
         }
         warn!("[link][disconnect] connection handle {:?} not found", h);
         Err(Error::NotFound)
+    }
+
+    /// PATCH #8: the controller was reset (host runner restart), so every link
+    /// is gone.  Mark the host-side slots disconnected and notify any task still
+    /// holding a `Connection`, otherwise the slots keep their old state and new
+    /// connections fail with `no available slot found` for ever.
+    pub(crate) fn reset_all(&self) {
+        let mut connections = self.connections.borrow_mut();
+        for storage in connections.iter_mut() {
+            if storage.state != ConnectionState::Disconnected || storage.refcount > 0 {
+                storage.disconnect(Status::UNSPECIFIED);
+                #[cfg(feature = "security")]
+                self.security_manager.disconnect(storage);
+            } else {
+                storage.events.clear();
+            }
+        }
+        drop(connections);
+        #[cfg(feature = "security")]
+        self.security_manager.reset();
     }
 
     pub(crate) fn connect(
@@ -566,10 +562,26 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
                 {
                     storage.bond_rejected = false;
                     storage.smp_timeout = false;
+                    // PATCH #4: every link this firmware creates (HID hosts and the
+                    // split link) is bondable from the moment the connection exists.
+                    // An SMP PairingRequest can arrive while the connection is still
+                    // `Connecting` (patch #2), before the application can call
+                    // `set_bondable(true)` after accept(); with the default `false`
+                    // that paired without bonding (`bond false`), so the bond was
+                    // never stored and the host had to pair again on every wake.
+                    storage.bondable = true;
                 }
                 #[cfg(feature = "security")]
                 {
-                    storage.resolvable_addrs = resolvable_addrs;
+                    // PATCH #5 (upstream 616e236): when the host resolved the peer's
+                    // RPA through a bond's IRK, record the on-air address as the
+                    // peer RPA so SMP f5/f6 use the address the peer actually sent.
+                    storage.resolvable_addrs = ResolvablePrivateAddrs {
+                        peer: resolvable_addrs
+                            .peer
+                            .or_else(|| (identity.addr != peer_addr).then_some(peer_addr.addr)),
+                        ..resolvable_addrs
+                    };
                 }
 
                 match role {
@@ -987,11 +999,12 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
     ) -> Result<(), crate::BleHostError<C::Error>>
     where
         C: crate::ControllerCmdSync<bt_hci::cmd::le::LeLongTermKeyRequestReply>
+            + crate::ControllerCmdSync<bt_hci::cmd::le::LeLongTermKeyRequestNegativeReply>
             + crate::ControllerCmdAsync<bt_hci::cmd::le::LeEnableEncryption>,
     {
         #[cfg(feature = "central")]
         use bt_hci::cmd::le::LeEnableEncryption;
-        use bt_hci::cmd::le::LeLongTermKeyRequestReply;
+        use bt_hci::cmd::le::{LeLongTermKeyRequestNegativeReply, LeLongTermKeyRequestReply};
 
         match _event {
             crate::security_manager::SecurityEventData::SendLongTermKey(handle, ediv, rand) => {
@@ -1015,12 +1028,16 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
                             .command(LeLongTermKeyRequestReply::new(handle, ltk.to_le_bytes()))
                             .await?;
                     } else {
-                        warn!("[host] Long term key request reply failed, no long term key");
-                        // Send disconnect event to the controller
-                        self.request_handle_disconnect(handle, DisconnectReason::AuthenticationFailure);
+                        // PATCH #7 (upstream 34fafd2): answer an unmatched LTK request
+                        // with a negative reply instead of dropping the link, so a
+                        // central with a stale bond fails immediately with PIN/Key
+                        // Missing and can re-pair on the same connection.
+                        warn!("[host] Long term key request, no long term key");
+                        host.command(LeLongTermKeyRequestNegativeReply::new(handle)).await?;
                     }
                 } else {
-                    warn!("[host] Long term key request reply failed, unknown peer")
+                    warn!("[host] Long term key request, unknown peer");
+                    host.command(LeLongTermKeyRequestNegativeReply::new(handle)).await?;
                 }
             }
             crate::security_manager::SecurityEventData::EnableEncryption(handle, bond_info) => {
@@ -1167,7 +1184,7 @@ impl<P> DisconnectRequest<'_, P> {
         self.reason
     }
 
-    pub fn confirm(self) {
+    pub fn confirm(self, force: bool) {
         let mut connections = self.connections.borrow_mut();
         let storage = &mut connections[self.index];
         // Only transition if still in DisconnectRequest. The HCI
@@ -1178,7 +1195,14 @@ impl<P> DisconnectRequest<'_, P> {
         if !matches!(storage.state, ConnectionState::DisconnectRequest(_)) {
             return;
         }
-        storage.state = ConnectionState::Disconnecting(self.reason);
+        if force {
+            // PATCH #7b (upstream 04721cb): the controller refused the disconnect
+            // (the link is already gone), so release the slot locally instead of
+            // leaving it stuck in Disconnecting for ever.
+            storage.disconnect(Status::UNSPECIFIED);
+        } else {
+            storage.state = ConnectionState::Disconnecting(self.reason);
+        }
     }
 }
 pub struct ConnectionStorage<P> {
@@ -1353,6 +1377,38 @@ impl<P> ConnectionStorage<P> {
             #[cfg(feature = "att-queued-writes")]
             prepare_write: PrepareWriteState::new(),
         }
+    }
+
+    /// PATCH #7b (upstream 04721cb): single place that releases a connection
+    /// slot, clearing queued events and waking every waiter with `Disconnected`.
+    pub(crate) fn disconnect(&mut self, reason: Status) {
+        self.state = ConnectionState::Disconnected;
+        self.reassembly.clear();
+        self.acl_send_locked = false;
+        self.link_credit_waker.wake();
+        self.acl_send_lock_waker.wake();
+        self.events.clear();
+        let _ = self.events.try_send(ConnectionEvent::Disconnected { reason });
+        #[cfg(feature = "gatt")]
+        {
+            self.gatt.clear();
+            self.gatt_client.clear();
+            self.gatt_client_waker.wake();
+            self.indication_in_flight = false;
+            self.indication_cfm_received = false;
+            self.indication_slot_waker.wake();
+            self.indication_cfm_waker.wake();
+        }
+        #[cfg(feature = "connection-metrics")]
+        self.metrics.reset();
+        #[cfg(feature = "security")]
+        {
+            self.security_level = SecurityLevel::NoEncryption;
+            self.bondable = false;
+        }
+        #[cfg(feature = "att-queued-writes")]
+        self.prepare_write.clear();
+        self.l2cap_listening = false;
     }
 
     fn inc_ref(&mut self) {
@@ -1641,7 +1697,7 @@ pub(crate) mod tests {
         unwrap!(mgr.disconnected(ConnHandle::new(2), Status::UNSPECIFIED));
 
         // This should be a noop
-        req.confirm();
+        req.confirm(false);
 
         // Polling should not return anything
         assert!(mgr.poll_disconnecting(None).is_pending());
@@ -1685,7 +1741,7 @@ pub(crate) mod tests {
         };
 
         // This should remove it from the list
-        req.confirm();
+        req.confirm(false);
 
         // Polling should not return anything
         assert!(mgr.poll_disconnecting(None).is_pending());
@@ -1838,7 +1894,7 @@ pub(crate) mod tests {
 
         //        unwrap!(mgr.disconnected(ConnHandle::new(3)));
 
-        req.confirm();
+        req.confirm(false);
 
         assert!(mgr.poll_disconnecting(None).is_pending());
     }

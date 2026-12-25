@@ -46,6 +46,9 @@ ble = [
     "dep:static_cell",
     # bond storage in flash (paired hosts must not re-pair on every power cycle)
     "dep:sequential-storage",
+    # bond records are postcard-serialised; direct dep so an older record layout
+    # can be decoded and migrated instead of silently dropped on update
+    "dep:postcard",
     "dep:embedded-storage-async",
     "dep:serde",
     "dep:bt-hci",
@@ -83,9 +86,13 @@ critical-section = "1"
 # BLE (optional): Nordic SoftDevice Controller + MPSL under trouble-host.
 nrf-sdc = { version = "0.4", default-features = false, features = ["nrf52840", "defmt", "peripheral", "central"], optional = true }
 nrf-mpsl = { version = "0.4", default-features = false, features = ["defmt"], optional = true }
-trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "default-packet-pool-mtu-512", "defmt", "security", "serde", "client-att-table-size-64", "central"], optional = true }
+# default-packet-pool-size-32: the default 16-packet pool runs dry while a second
+# host pairs (SMP response fails with OutOfMemory) with the other host linked and
+# the split link up; 32 packets of 512 B cost 8 KiB of the 256 KiB RAM.
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "default-packet-pool-mtu-512", "default-packet-pool-size-32", "defmt", "security", "serde", "client-att-table-size-64", "central"], optional = true }
 static_cell = { version = "2", optional = true }
 sequential-storage = { version = "8", default-features = false, features = ["postcard"], optional = true }
+postcard = { version = "1.1", default-features = false, optional = true }
 embedded-storage-async = { version = "0.4", optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 heapless = { version = "0.9", features = ["serde"], optional = true }

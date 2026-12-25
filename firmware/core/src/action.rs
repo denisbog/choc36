@@ -45,6 +45,10 @@ pub enum Action {
     Layer(Layer),
     /// Enter the UF2/DFU bootloader (Adafruit nRF52 bootloader).
     Bootloader,
+    /// Select where HID reports go: the USB host or a paired BLE host (main
+    /// half, multi-host): not a HID action, the firmware picks it up like
+    /// [`Action::Bootloader`] and reroutes reports.
+    SelectOutput(Output),
     /// Mouse movement / wheel / button.
     Mouse(MouseAction),
     /// A HID Consumer Control usage (volume, transport), 16 bits: the consumer
@@ -97,6 +101,30 @@ pub const fn lay(layer: Layer) -> Action {
 
 pub const fn boot() -> Action {
     Action::Bootloader
+}
+
+/// Where HID reports go, selected explicitly with the Media-layer keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Output {
+    /// The USB host.
+    Usb,
+    /// Paired BLE host `n` (1 or 2).
+    Pair(u8),
+}
+
+/// Route HID reports to the USB host (see [`Action::SelectOutput`]).
+pub const fn out_usb() -> Action {
+    Action::SelectOutput(Output::Usb)
+}
+
+/// Route HID reports to paired BLE host 1 (see [`Action::SelectOutput`]).
+pub const fn pair1() -> Action {
+    Action::SelectOutput(Output::Pair(1))
+}
+
+/// Route HID reports to paired BLE host 2 (see [`Action::SelectOutput`]).
+pub const fn pair2() -> Action {
+    Action::SelectOutput(Output::Pair(2))
 }
 
 pub const fn none() -> Action {

@@ -115,11 +115,34 @@ const DEBOUNCE_SCANS: u8 = 5;
 
 /// Reports handed from the keyboard task to the USB task; the oldest is dropped
 /// if the host is not draining them (no cable in, host not configured, ...).
-static REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
+static REPORTS: Channel<CriticalSectionRawMutex, Report, 32> = Channel::new();
 
 /// Same for the Bluetooth task.
 #[cfg(feature = "ble")]
-static BLE_REPORTS: Channel<CriticalSectionRawMutex, Report, 8> = Channel::new();
+static BLE_REPORTS: Channel<CriticalSectionRawMutex, Report, 32> = Channel::new();
+
+/// Route one report to the selected output without blocking the scan loop.
+/// An explicit output select wins over the automatic "BLE while linked, else
+/// USB": USB even while a BLE host is linked, or BLE with USB only as fallback
+/// while no host is linked.
+fn route_report(report: Report, out: u8, usb: bool, ble_up: bool) {
+    #[cfg(feature = "ble")]
+    {
+        if out != ble::OUT_USB && ble_up {
+            BLE_REPORTS.try_send(report).ok();
+        }
+        if (out == ble::OUT_USB && usb) || (out != ble::OUT_USB && usb && !ble_up) {
+            REPORTS.try_send(report).ok();
+        }
+    }
+    #[cfg(not(feature = "ble"))]
+    {
+        let _ = (out, ble_up);
+        if usb {
+            REPORTS.try_send(report).ok();
+        }
+    }
+}
 
 // Log line counter (avoids depending on the time driver from the logger).
 static LOGS: AtomicU32 = AtomicU32::new(0);
@@ -569,6 +592,11 @@ async fn main(_spawner: Spawner) {
             let ble_up = ble::CONNECTED.load(Ordering::Relaxed);
             #[cfg(not(feature = "ble"))]
             let ble_up = false;
+            // Explicit output select (Media-layer usb/pair1/pair2 keys), if any.
+            #[cfg(feature = "ble")]
+            let out = ble::output_target();
+            #[cfg(not(feature = "ble"))]
+            let out = 0u8;
 
             // ---- status LED (`led.rs`: colour = meaning, rhythm = urgency)
             //
@@ -610,6 +638,21 @@ async fn main(_spawner: Spawner) {
                         color: Color::Red,
                         seq: &[100, 100, 100, 600, 100, 100, 100],
                     },
+                    // Output target selected with the Media-layer keys: white
+                    // LED blinks once for pair 1, twice for pair 2; one blue
+                    // blink for USB.
+                    ble::LedEvent::HostSwitch(1) => Pattern::Pulses {
+                        color: Color::White,
+                        seq: &[150],
+                    },
+                    ble::LedEvent::HostSwitch(2) => Pattern::Pulses {
+                        color: Color::White,
+                        seq: &[150, 150, 150],
+                    },
+                    ble::LedEvent::HostSwitch(_) => Pattern::Pulses {
+                        color: Color::Blue,
+                        seq: &[150],
+                    },
                 };
                 led.play(pattern, now_ms);
             }
@@ -649,10 +692,6 @@ async fn main(_spawner: Spawner) {
                     if !led_busy {
                         led.update(charge_pattern(charging), now_ms);
                     }
-                    // Nothing about the light is visible in a serial capture, so
-                    // say what the gauge decided -- once per change, not once per
-                    // scan: the cell reading moves every 2 s while charging, the
-                    // band it falls in does not.
                     // Nothing about the light is visible in a serial capture, so
                     // say what the gauge decided: on every change, and then
                     // periodically -- a verdict only visible at boot is lost, the
@@ -724,14 +763,7 @@ async fn main(_spawner: Spawner) {
                 if muted {
                     continue;
                 }
-                // Never block the scan loop on either link.
-                #[cfg(feature = "ble")]
-                if ble_up {
-                    BLE_REPORTS.try_send(report).ok();
-                }
-                if usb && !ble_up {
-                    REPORTS.try_send(report).ok();
-                }
+                route_report(report, out, usb, ble_up);
             }
             // A boot request (the BOOT key combo, or `DFU` on the serial port)
             // enters the UF2 bootloader -- but only with a cable in.  On battery
@@ -756,6 +788,19 @@ async fn main(_spawner: Spawner) {
                 } else {
                     info!("boot requested with no USB host: resetting instead of DFU");
                     cortex_m::peripheral::SCB::sys_reset()
+                }
+            }
+            // The Media-layer output-select keys (usb / pair1 / pair2, left half
+            // only).  Unlike BOOT this is a *main-half* concern no matter which
+            // physical half the key was pressed on -- in split mode the peer's
+            // matrix runs through this same engine -- so the left half acts on
+            // any side and the right half ignores it (one host at a time).
+            #[cfg(feature = "ble")]
+            if let Some((_side, out)) = engine.take_output() {
+                if SIDE == Side::Left {
+                    ble::select_output(out).await;
+                } else {
+                    debug!("output select ignored on the right half");
                 }
             }
 
@@ -848,13 +893,7 @@ async fn main(_spawner: Spawner) {
                     if muted {
                         continue;
                     }
-                    #[cfg(feature = "ble")]
-                    if ble_up {
-                        BLE_REPORTS.try_send(report).ok();
-                    }
-                    if usb && !ble_up {
-                        REPORTS.try_send(report).ok();
-                    }
+                    route_report(report, out, usb, ble_up);
                 }
                 // Let the writer put those releases on the wire, then close the
                 // Bluetooth links cleanly (a supervised link that just stops

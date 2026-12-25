@@ -250,7 +250,13 @@ impl Inner {
 
     fn pairing_sm_for<'a, P>(sm: Option<&'a mut Pairing>, storage: &ConnectionStorage<P>) -> Option<&'a mut Pairing> {
         let expected = Self::connection_peer_address(storage);
-        sm.filter(|sm| sm.peer_address() == expected)
+        // PATCH #6: a finished pairing state machine (`Success`/`Error`) is left in
+        // place for a long timeout upstream. Treat it as absent, otherwise a later
+        // encryption event for the same peer calls `handle_event` on a finished
+        // state, returns `InvalidState`, and kills the whole host runner (dropping
+        // every link, including the split link). A fresh PairingRequest still
+        // replaces it because `is_idle()` is true when the result is Some.
+        sm.filter(|sm| sm.peer_address() == expected && sm.result().is_none())
     }
 
     fn handle_peripheral<P: PacketPool>(
@@ -891,11 +897,42 @@ impl<'d> SecurityManager<'d> {
     ) -> Result<(), Error> {
         let role = storage.role;
 
+        // PATCH #3 (revised): remember whether a pairing is actually in progress
+        // for this connection *before* the handler mutates the state machine.
+        // A finished state machine now has `result().is_some()`, and an invalid
+        // transition sets the state to `Error(InvalidState)` (also `Some`), so
+        // asking after the fact misclassified real pairing errors as stray.
+        let active_before = {
+            let inner = self.inner.borrow();
+            match inner.pairing_sm.as_ref() {
+                Some(sm) => {
+                    sm.result().is_none() && sm.peer_address() == Inner::connection_peer_address(storage)
+                }
+                None => false,
+            }
+        };
+
         let result = if role == LeConnRole::Peripheral {
             self.handle_peripheral(pdu, connections, storage)
         } else {
             self.handle_central(pdu, connections, storage)
         };
+
+        // PATCH #3: a central can send an extra SMP PDU (e.g. a retransmitted
+        // Pairing Confirm) after pairing completed.  The finished pairing state
+        // machine is still around, so upstream's `pairing_sm_for` still matches
+        // the peer, but the command handlers reject the PDU with
+        // `Error::InvalidState`, which propagates through the connection manager
+        // to the host runner and kills it, dropping every link (including the
+        // split link).  When no pairing is *in progress* for this peer -- no
+        // state machine at all, one for a different peer, or a finished one --
+        // the PDU is stray: ignore it.
+        if let Err(Error::InvalidState) = &result {
+            if !active_before {
+                warn!("[security manager] ignoring SMP command: no pairing in progress for this peer");
+                return Ok(());
+            }
+        }
 
         {
             let mut inner = self.inner.borrow_mut();
@@ -979,6 +1016,13 @@ impl<'d> SecurityManager<'d> {
             pairing.mark_timeout();
             inner.finished_waker.wake();
         }
+    }
+
+    /// PATCH #8: drop any pairing state machine after a host-runner reset.
+    pub(crate) fn reset(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.pairing_sm = None;
+        inner.finished_waker.wake();
     }
 
     /// Channel disconnected

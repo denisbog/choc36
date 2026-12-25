@@ -549,6 +549,11 @@ G    A    C    S    ·
 UNDO SDEL C+INS S+INS REDO
 ```
 
+The Media layer (hold the **outer thumb**, left half) carries the main half's
+explicit output-select keys, all in the inner-index column: top row `USB`,
+home row `PAIR1`, bottom row `PAIR2` (see "Two hosts on the main half" under
+Bluetooth).
+
 Holding the Button layer turns the three thumbs into the remaining layers:
 
 ```
@@ -653,7 +658,10 @@ leave a single half unable to reach navigation, numbers or symbols, so:
    is unavailable, because that thumb is the layer switch.
 4. **Same-hand "feature" keys** (`Extra`, `Tap`, the `to_*` layer keys, RGB and
    BLE-profile keys) are no-ops — they need the other half or hardware this
-   board does not have.  `U_BOOT` is mapped to the DFU entry described above.
+   board does not have.  `U_BOOT` is mapped to the DFU entry described above,
+   and on the left half's Media layer the inner-index column is mapped to
+   `Action::SelectOutput`: top `out_usb()`, home/bottom `pair1()`/`pair2()`
+   (see "Two hosts on the main half" under Bluetooth).
 5. **No BLE split yet.**  Both halves are independent USB keyboards; hold a
    thumb on one half and only that half changes layer.  The engine keeps the
    layer stack separate from the key tables, so a split protocol (ZMK-style
@@ -687,6 +695,37 @@ wirelessly on its own:
   when no central is connected but the USB host has configured the device.  So
   one image works wired (charging) and wireless; while a BLE central is linked,
   the cable does not type (see the `Output Toggle` note in `TASKS.md`).
+* **Two hosts on the main half** (the left one, the split central that types):
+  it can be paired to **two devices** and switch between them without
+  re-pairing.  Both bonds live in the flash store side by side (one entry per
+  peer address, each record carrying its `pair` number, see below), each
+  connection is served by its own task sharing one GATT server
+  (`peripheral_count(2)`, `CONNECTIONS_MAX = 4` with the split link and
+  headroom, `#[gatt_server(connections_max = 2)]`, `pool_size = HOST_SLOTS` on the
+  per-connection tasks), and HID reports go to the **active** host only (a
+  single dispatcher task is the one consumer of the report channel — it is MPMC
+  with competing receivers, so per-connection consumers would split the
+  reports).  A new connection becomes active only when none is (or when a
+  pending switch names it); when the active one disconnects, the other takes
+  over.  **Advertising runs only while a host slot is free and either no host
+  is linked or a switch is pending** — the pairing/reconnect window; while a
+  single host is linked and no switch is pending, the radio stays quiet.  The
+  output target is selected explicitly with the **Media**-layer keys (outer
+  thumb, left half; the inner-index column, mapped via `OVERRIDES_LEFT` to
+  `Action::SelectOutput`): **top row = USB** (reports go to the USB host even
+  while a BLE host is linked — and with no BLE host at all, the half is
+  already advertising, so pressing a pair key while plugged into USB opens the
+  pairing window for that pair), **home row = PAIR1**, **bottom row = PAIR2**
+  (white LED blinks once / twice; one blue blink for USB).  Selecting a pair
+  makes that pair's device active by bonded address (persisted per bond
+  record): if it is already connected the switch is an immediate `ACTIVE_HOST`
+  flip — no link is ever dropped for a switch; otherwise the half advertises
+  (up to 30 s) until that device connects from its stored bond — no
+  re-pairing either way.
+  Log lines: `BLE: active host -> slot … (pair …)`, `BLE: pair … requested; advertising for its device`,
+  `BLE: active host falls back to slot …`, `BLE: host switch timed out; …`.  The right half is
+  unchanged: one connection at a time, because its one free peripheral slot is
+  what the split link needs.
 * **Real-time split**: the trouble host runner and `mpsl.run()` run as their own
   `embassy_executor` tasks, not joined with the 1 kHz matrix scan and the USB
   futures.  USBD is moved to the lowest interrupt priority so its handler cannot

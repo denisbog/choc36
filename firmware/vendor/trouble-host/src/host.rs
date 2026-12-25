@@ -1728,6 +1728,15 @@ impl<'d, C: Controller, P: PacketPool> ControlRunner<'d, C, P> {
         let host = &self.host;
         Reset::new().exec(host.controller).await?;
 
+        // PATCH #8: a host-runner restart resets the controller below; clean the
+        // host-side state too, or the old connection slots are never reusable.
+        // On the very first run all slots are already empty, so this is a no-op.
+        host.state.connections.reset_all();
+        host.state.advertise_state.reset();
+        host.state.advertise_command_state.canceled();
+        host.state.connect_command_state.canceled();
+        host.state.scan_command_state.canceled();
+
         #[cfg(feature = "security")]
         {
             let mut seed = [0u8; 32];
@@ -1962,16 +1971,30 @@ impl<'d, C: Controller, P: PacketPool> ControlRunner<'d, C, P> {
             {
                 Either5::First(request) => {
                     trace!("[host] poll disconnecting links");
-                    match host.command(Disconnect::new(request.handle(), request.reason())).await {
-                        Ok(_) => {}
-                        Err(BleHostError::BleHost(Error::Hci(bt_hci::param::Error::UNKNOWN_CONN_IDENTIFIER))) => {}
-                        Err(BleHostError::BleHost(Error::NotFound)) => {}
-                        Err(BleHostError::BleHost(Error::Disconnected)) => {}
+                    let force = match host.command(Disconnect::new(request.handle(), request.reason())).await {
+                        Ok(_) => false,
+                        Err(BleHostError::BleHost(Error::NotFound))
+                        | Err(BleHostError::BleHost(Error::Disconnected)) => true,
+                        Err(BleHostError::BleHost(Error::Hci(e))) => {
+                            // PATCH #7b: an HCI refusal (unknown handle, command
+                            // disallowed while the controller is busy/resetting,
+                            // ...) must not kill the whole host runner; the link
+                            // is gone either way, so free the slot locally.
+                            warn!(
+                                "[host] disconnect failed for handle {:?} ({:?}), forcing local disconnect",
+                                request.handle(),
+                                e
+                            );
+                            true
+                        }
                         Err(e) => {
                             return Err(e);
                         }
+                    };
+                    if force {
+                        let _ = host.state.channels.disconnected(request.handle());
                     }
-                    request.confirm();
+                    request.confirm(force);
                 }
                 Either5::Second(request) => {
                     trace!("[host] poll disconnecting channels");

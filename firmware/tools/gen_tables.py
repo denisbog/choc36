@@ -104,6 +104,12 @@ CLIPBOARD = {
 # "never hit it by accident" reason).
 OVERRIDES = {("BUTTON", 0, 4): "boot()"}
 
+# Left-half-only overrides.  The Media layer (outer thumb on the base layer,
+# left half only) carries the main half's output-select keys, all in the
+# inner-index column: top row = USB host, home row = paired host 1, bottom
+# row = paired host 2 (two-device pairing, see fw/src/ble.rs).
+OVERRIDES_LEFT = {("MEDIA", 0, 4): "out_usb()", ("MEDIA", 1, 4): "pair1()", ("MEDIA", 2, 4): "pair2()"}
+
 # Same-hand "features" keys: unreachable on a single half (they only make sense
 # while the other half is present), and the layers they select are not
 # implemented, so they become no-ops.
@@ -221,7 +227,7 @@ def main():
     print()
     mods = sorted({m for m in MODS.values()})
     print("#[allow(unused_imports)] // the set of helpers depends on the layer data")
-    print("use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, sk, ssk,"
+    print("use crate::action::{boot, ck, cons, k, lay, lt, modk, mse, mt, none, out_usb, pair1, pair2, sk, ssk,"
           " Action, MouseAction,")
     print("                   %s};" % ", ".join(mods))
     print("use crate::keymap::Layer;")
@@ -251,6 +257,9 @@ def main():
             if lname == layer:
                 left[row][col] = expr
                 right[row][col] = expr
+        for (lname, row, col), expr in OVERRIDES_LEFT.items():
+            if lname == layer:
+                left[row][col] = expr
         # Thumb row: left hand = entries 2,3,4, right hand = entries 7,6,5
         # (Miryoku writes the right hand inner -> outer, our tables are
         # outer -> inner on both hands).
@@ -259,7 +268,10 @@ def main():
         for suffix, hand, thumbs in (("LEFT", left, thumbs_left),
                                      ("RIGHT", right, thumbs_right)):
             for (lname, row, col), expr in OVERRIDES.items():
-                if lname == layer:
+                # A top-row override also lands on the matching thumb (that is
+                # how BOOT gets onto the innermost thumb); a non-top-row
+                # override must not touch the thumb row.
+                if lname == layer and row == 0:
                     thumbs = [expr if i == col - 2 else t
                               for i, t in enumerate(thumbs)]
             print("pub static %s_%s: HandTable = HandTable {" % (layer, suffix))
